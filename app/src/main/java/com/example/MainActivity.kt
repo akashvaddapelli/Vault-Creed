@@ -15,11 +15,19 @@ import com.example.ui.launch.DiagnosticViewModel
 import com.example.ui.onboarding.OnboardingScreen
 import com.example.ui.onboarding.OnboardingViewModel
 import com.example.ui.theme.AndroidHelperTheme
+import com.example.ui.vault.CategoryDetailScreen
+import com.example.ui.vault.VaultCategoryType
+import com.example.ui.vault.VaultHomeScreen
+import com.example.ui.vault.VaultPinScreen
+import com.example.ui.vault.VaultPinViewModel
 
 enum class AppScreen {
     ONBOARDING,
     DIAGNOSTIC,
-    DASHBOARD
+    DASHBOARD,
+    VAULT_PIN,
+    VAULT_HOME,
+    VAULT_CATEGORY
 }
 
 class MainActivity : ComponentActivity() {
@@ -49,6 +57,7 @@ class MainActivity : ComponentActivity() {
                 }
 
                 var currentScreen by remember { mutableStateOf(initialScreen) }
+                var selectedVaultCategory by remember { mutableStateOf(VaultCategoryType.IMAGES) }
 
                 val onboardingViewModel: OnboardingViewModel = viewModel(
                     factory = OnboardingViewModel.Factory(applicationContext)
@@ -56,6 +65,10 @@ class MainActivity : ComponentActivity() {
 
                 val diagnosticViewModel: DiagnosticViewModel = viewModel(
                     factory = DiagnosticViewModel.Factory(applicationContext)
+                )
+
+                val vaultPinViewModel: VaultPinViewModel = viewModel(
+                    factory = VaultPinViewModel.Factory(applicationContext)
                 )
 
                 AnimatedContent(
@@ -88,6 +101,42 @@ class MainActivity : ComponentActivity() {
                                 onLockClicked = {
                                     diagnosticViewModel.checkLockoutStatus()
                                     currentScreen = AppScreen.DIAGNOSTIC
+                                },
+                                onOpenVault = {
+                                    vaultPinViewModel.resetPinState()
+                                    currentScreen = AppScreen.VAULT_PIN
+                                }
+                            )
+                        }
+                        AppScreen.VAULT_PIN -> {
+                            VaultPinScreen(
+                                viewModel = vaultPinViewModel,
+                                onSuccessUnlocked = {
+                                    currentScreen = AppScreen.VAULT_HOME
+                                },
+                                onCancelBack = {
+                                    vaultPinViewModel.resetPinState()
+                                    currentScreen = AppScreen.DASHBOARD
+                                }
+                            )
+                        }
+                        AppScreen.VAULT_HOME -> {
+                            VaultHomeScreen(
+                                onCategorySelected = { category ->
+                                    selectedVaultCategory = category
+                                    currentScreen = AppScreen.VAULT_CATEGORY
+                                },
+                                onLockVault = {
+                                    vaultPinViewModel.resetPinState()
+                                    currentScreen = AppScreen.DASHBOARD
+                                }
+                            )
+                        }
+                        AppScreen.VAULT_CATEGORY -> {
+                            CategoryDetailScreen(
+                                categoryType = selectedVaultCategory,
+                                onBackClicked = {
+                                    currentScreen = AppScreen.VAULT_HOME
                                 }
                             )
                         }

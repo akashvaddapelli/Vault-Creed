@@ -92,4 +92,22 @@ The application manages data across three strict security tiers:
   - Accessible strictly through dedicated security components (`SecurityPreferences`, `KeystoreHelper`, `PinHasher`).
   - No feature or UI module may directly access cryptographic secrets.
 
+---
+
+## Data Model Rules
+
+1. **Globally Unique Identifiers**: Every protected item must have a globally unique identifier (UUID).
+2. **Single Category Assignment**: Every protected item must belong to exactly one primary category.
+3. **Common Metadata Schema**: All protected items share common metadata:
+   - ID (UUID)
+   - Title
+   - Created At
+   - Modified At
+   - Favorite (Boolean flag)
+   - Tags
+   - Size (Bytes)
+   - Encryption Version
+4. **Metadata-Only Search Indexing**: Search indexes strictly metadata. Protected file contents are never indexed in plaintext.
+5. **Unified Metadata Structure**: The application must never duplicate metadata structures across categories. Shared metadata must be defined once and reused across all vault item types.
+
 

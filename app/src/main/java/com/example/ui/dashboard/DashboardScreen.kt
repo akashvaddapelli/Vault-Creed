@@ -30,7 +30,8 @@ data class DashboardItem(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DashboardScreen(
-    onLockClicked: () -> Unit
+    onLockClicked: () -> Unit,
+    onOpenVault: () -> Unit = {}
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
@@ -156,7 +157,11 @@ fun DashboardScreen(
                 items(dashboardItems) { item ->
                     ElevatedCard(
                         onClick = {
-                            placeholderNotice = "${item.title} module is in temporary placeholder mode."
+                            if (item.title == "Vault") {
+                                onOpenVault()
+                            } else {
+                                placeholderNotice = "${item.title} module is in temporary placeholder mode."
+                            }
                         },
                         modifier = Modifier
                             .fillMaxWidth()
