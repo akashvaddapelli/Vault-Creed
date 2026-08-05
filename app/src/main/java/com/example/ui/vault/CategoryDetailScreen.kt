@@ -63,6 +63,18 @@ fun CategoryDetailScreen(
         return
     }
 
+    if (categoryType == VaultCategoryType.VIDEOS) {
+        val context = LocalContext.current
+        val videoVaultViewModel: com.example.ui.vault.video.VideoVaultViewModel = viewModel(
+            factory = com.example.ui.vault.video.VideoVaultViewModel.Factory(context.applicationContext)
+        )
+        com.example.ui.vault.video.VideoVaultScreen(
+            viewModel = videoVaultViewModel,
+            onBackClicked = onBackClicked
+        )
+        return
+    }
+
     val categoryItem = remember(categoryType) {
         VaultCategoryItem.getAllCategories().firstOrNull { it.type == categoryType }
             ?: VaultCategoryItem.getAllCategories().first()

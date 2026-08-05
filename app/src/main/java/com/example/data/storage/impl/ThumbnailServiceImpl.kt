@@ -134,6 +134,78 @@ class ThumbnailServiceImpl(
         }
     }
 
+    override suspend fun generateVideoThumbnail(itemId: String, sourceUriOrPath: String): Result<Unit> {
+        return withContext(Dispatchers.IO) {
+            var retriever: android.media.MediaMetadataRetriever? = null
+            var frameBitmap: Bitmap? = null
+            try {
+                retriever = android.media.MediaMetadataRetriever()
+                if (sourceUriOrPath.startsWith("content://") || sourceUriOrPath.startsWith("file://")) {
+                    retriever.setDataSource(context, android.net.Uri.parse(sourceUriOrPath))
+                } else {
+                    retriever.setDataSource(sourceUriOrPath)
+                }
+
+                frameBitmap = retriever.getFrameAtTime(1_000_000, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                    ?: retriever.frameAtTime
+
+                if (frameBitmap != null) {
+                    processAndStoreThumbnail(itemId, frameBitmap)
+                } else {
+                    Result.failure(Exception("Failed to extract frame from video"))
+                }
+            } catch (e: Exception) {
+                Result.failure(e)
+            } finally {
+                frameBitmap?.recycle()
+                try { retriever?.release() } catch (_: Exception) {}
+            }
+        }
+    }
+
+    override suspend fun generateVideoThumbnailFromBytes(itemId: String, videoBytes: ByteArray): Result<Unit> {
+        return withContext(Dispatchers.IO) {
+            var tempFile: File? = null
+            try {
+                tempFile = File.createTempFile("vid_thumb_$itemId", ".tmp", context.cacheDir)
+                tempFile.writeBytes(videoBytes)
+                val res = generateVideoThumbnail(itemId, tempFile.absolutePath)
+                res
+            } catch (e: Exception) {
+                Result.failure(e)
+            } finally {
+                tempFile?.delete()
+            }
+        }
+    }
+
+    private suspend fun processAndStoreThumbnail(itemId: String, sourceBitmap: Bitmap): Result<Unit> {
+        return try {
+            val maxDim = 256
+            val width = sourceBitmap.width
+            val height = sourceBitmap.height
+            val aspect = if (width > 0) height.toFloat() / width.toFloat() else 1f
+            val targetW = if (width >= height) maxDim else (maxDim / aspect).toInt().coerceAtLeast(1)
+            val targetH = if (width >= height) (maxDim * aspect).toInt().coerceAtLeast(1) else maxDim
+
+            val scaledBitmap = Bitmap.createScaledBitmap(sourceBitmap, targetW, targetH, true)
+            val stream = ByteArrayOutputStream()
+            scaledBitmap.compress(Bitmap.CompressFormat.JPEG, 80, stream)
+            if (scaledBitmap != sourceBitmap) scaledBitmap.recycle()
+
+            val thumbBytes = stream.toByteArray()
+            val encryptResult = encryptionService.encrypt(thumbBytes)
+            thumbBytes.fill(0)
+            val encryptedBytes = encryptResult.getOrThrow()
+
+            val thumbFile = File(thumbnailDir, "$itemId.thumb.enc")
+            thumbFile.writeBytes(encryptedBytes)
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
     override suspend fun getDecryptedThumbnailBitmap(itemId: String): Result<Bitmap?> {
         return withContext(Dispatchers.IO) {
             try {

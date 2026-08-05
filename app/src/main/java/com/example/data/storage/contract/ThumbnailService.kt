@@ -8,6 +8,8 @@ import android.graphics.Bitmap
 interface ThumbnailService {
     suspend fun generateAndStoreThumbnail(itemId: String, rawImageBytes: ByteArray): Result<Unit>
     suspend fun generatePdfThumbnail(itemId: String, pdfBytes: ByteArray): Result<Unit>
+    suspend fun generateVideoThumbnail(itemId: String, sourceUriOrPath: String): Result<Unit>
+    suspend fun generateVideoThumbnailFromBytes(itemId: String, videoBytes: ByteArray): Result<Unit>
     suspend fun getDecryptedThumbnailBitmap(itemId: String): Result<Bitmap?>
     suspend fun getThumbnailPath(itemId: String): Result<String?>
     suspend fun hasThumbnail(itemId: String): Boolean
