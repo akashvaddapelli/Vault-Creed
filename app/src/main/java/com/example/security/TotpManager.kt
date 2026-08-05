@@ -2,6 +2,7 @@ package com.example.security
 
 import java.net.URLEncoder
 import java.nio.ByteBuffer
+import java.security.MessageDigest
 import java.security.SecureRandom
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
@@ -10,6 +11,7 @@ import kotlin.math.pow
 /**
  * Handles TOTP (Time-based One-Time Password) generation and verification according to RFC 6238.
  * Compatible with Microsoft Authenticator, Google Authenticator, Authy, etc.
+ * Uses constant-time code verification to prevent timing side-channel attacks.
  */
 object TotpManager {
 
@@ -18,7 +20,7 @@ object TotpManager {
     private const val CODE_DIGITS = 6
 
     /**
-     * Generates a random Base32 TOTP secret key (16 characters / 80 bits).
+     * Generates a random Base32 TOTP secret key (16 characters / 80 bits) using SecureRandom.
      */
     fun generateSecretKey(length: Int = 16): String {
         val random = SecureRandom()
@@ -57,6 +59,9 @@ object TotpManager {
         mac.init(signKey)
         val hash = mac.doFinal(data)
 
+        // Zeroize key bytes after HMAC initialization
+        keyBytes.fill(0)
+
         val offset = (hash[hash.size - 1].toInt() and 0x0F)
         val truncatedHash = ((hash[offset].toInt() and 0x7F) shl 24) or
                 ((hash[offset + 1].toInt() and 0xFF) shl 16) or
@@ -68,7 +73,7 @@ object TotpManager {
     }
 
     /**
-     * Verifies user-entered 6-digit code against current, previous, and next 30-second windows.
+     * Verifies user-entered 6-digit code against current, previous, and next 30-second windows using constant-time check.
      */
     fun verifyCode(secretKey: String, userInputCode: String, timeSeconds: Long = System.currentTimeMillis() / 1000): Boolean {
         val cleanInput = userInputCode.trim().replace(" ", "").replace("-", "")
@@ -76,20 +81,24 @@ object TotpManager {
             return false
         }
 
+        var matchFound = false
         // Allow current window, -1 window (30s ago), and +1 window (30s ahead) for clock skew tolerance
         for (windowOffset in -1..1) {
             val checkTime = timeSeconds + (windowOffset * TIME_STEP_SECONDS)
             val expectedCode = generateTotpCode(secretKey, checkTime)
-            if (expectedCode == cleanInput) {
-                return true
+            if (constantTimeEquals(expectedCode, cleanInput)) {
+                matchFound = true
             }
         }
-        return false
+        return matchFound
     }
 
-    /**
-     * Helper method to decode Base32 strings into raw bytes.
-     */
+    private fun constantTimeEquals(a: String, b: String): Boolean {
+        val aBytes = a.toByteArray(Charsets.UTF_8)
+        val bBytes = b.toByteArray(Charsets.UTF_8)
+        return MessageDigest.isEqual(aBytes, bBytes)
+    }
+
     private fun decodeBase32(base32: String): ByteArray {
         val cleanInput = base32.trim().uppercase().replace("=", "").replace(" ", "")
         val bytes = mutableListOf<Byte>()

@@ -2,42 +2,83 @@ package com.example.security
 
 import java.security.MessageDigest
 import java.security.SecureRandom
+import javax.crypto.SecretKeyFactory
+import javax.crypto.spec.PBEKeySpec
 
 /**
- * Provides secure hashing for Vault PINs using SHA-256 with random salt.
- * Avoids storing plain text PINs.
+ * Provides secure key stretching and hashing for Vault PINs using PBKDF2-HMAC-SHA256 with random 128-bit salt
+ * and 100,000 iterations (NIST / OWASP recommended standard).
+ *
+ * PBKDF2WithHmacSHA256 is natively supported in Android JCE without external C/native libraries,
+ * making it ideal for mobile security, key stretching, and protection against GPU/ASIC brute-force attacks.
  */
 object PinHasher {
 
+    private const val ALGORITHM = "PBKDF2WithHmacSHA256"
+    private const val ITERATIONS = 100_000
+    private const val KEY_LENGTH_BITS = 256
+    private const val SALT_BYTE_SIZE = 16
+
     /**
-     * Generates a random 16-byte salt as a Hex string.
+     * Generates a random 16-byte (128-bit) salt as a Hex string using [SecureRandom].
      */
     fun generateSalt(): String {
         val random = SecureRandom()
-        val saltBytes = ByteArray(16)
+        val saltBytes = ByteArray(SALT_BYTE_SIZE)
         random.nextBytes(saltBytes)
         return saltBytes.toHexString()
     }
 
     /**
-     * Hashes the PIN combined with the salt using SHA-256.
+     * Hashes the PIN using PBKDF2-HMAC-SHA256 with 100,000 iterations and 256-bit output.
      */
-    fun hashPin(pin: String, salt: String): String {
-        val digest = MessageDigest.getInstance("SHA-256")
-        val combined = "$pin:$salt".toByteArray(Charsets.UTF_8)
-        val hashBytes = digest.digest(combined)
+    fun hashPin(pinCharArrayList: CharArray, saltHex: String): String {
+        val saltBytes = hexToByteArray(saltHex)
+        val spec = PBEKeySpec(pinCharArrayList, saltBytes, ITERATIONS, KEY_LENGTH_BITS)
+        val skf = SecretKeyFactory.getInstance(ALGORITHM)
+        val hashBytes = skf.generateSecret(spec).encoded
+        spec.clearPassword() // Clear PINCharArray from heap memory after use
         return hashBytes.toHexString()
     }
 
     /**
-     * Verifies if a user-entered PIN matches the stored salt and hash.
+     * Helper overload for String PINs.
      */
-    fun verifyPin(enteredPin: String, storedSalt: String, storedHash: String): Boolean {
-        val computedHash = hashPin(enteredPin, storedSalt)
-        return computedHash.equals(storedHash, ignoreCase = true)
+    fun hashPin(pin: String, saltHex: String): String {
+        val charArray = pin.toCharArray()
+        val hash = hashPin(charArray, saltHex)
+        charArray.fill('0') // Zeroize PIN memory
+        return hash
+    }
+
+    /**
+     * Verifies if a user-entered PIN matches the stored salt and hash using constant-time comparison.
+     */
+    fun verifyPin(enteredPin: String, storedSaltHex: String, storedHashHex: String): Boolean {
+        val computedHashHex = hashPin(enteredPin, storedSaltHex)
+        return constantTimeEquals(computedHashHex, storedHashHex)
+    }
+
+    /**
+     * Constant-time string comparison to prevent timing side-channel attacks.
+     */
+    private fun constantTimeEquals(a: String, b: String): Boolean {
+        val aBytes = a.toByteArray(Charsets.UTF_8)
+        val bBytes = b.toByteArray(Charsets.UTF_8)
+        return MessageDigest.isEqual(aBytes, bBytes)
     }
 
     private fun ByteArray.toHexString(): String {
         return joinToString("") { "%02x".format(it) }
+    }
+
+    private fun hexToByteArray(hex: String): ByteArray {
+        val result = ByteArray(hex.length / 2)
+        for (i in result.indices) {
+            val index = i * 2
+            val item = hex.substring(index, index + 2)
+            result[i] = item.toInt(16).toByte()
+        }
+        return result
     }
 }

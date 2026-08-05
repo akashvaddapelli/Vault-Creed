@@ -2,9 +2,10 @@ package com.example.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.example.security.KeystoreHelper
 
 /**
- * Manages persistent storage for onboarding state and security metadata.
+ * Manages encrypted persistent storage for onboarding state and security metadata using Android Keystore.
  */
 class SecurityPreferences(context: Context) {
 
@@ -15,33 +16,48 @@ class SecurityPreferences(context: Context) {
         set(value) = prefs.edit().putBoolean(KEY_ONBOARDING_COMPLETED, value).apply()
 
     var recoveryEmail: String
-        get() = prefs.getString(KEY_RECOVERY_EMAIL, "") ?: ""
-        set(value) = prefs.edit().putString(KEY_RECOVERY_EMAIL, value).apply()
+        get() = KeystoreHelper.decrypt(prefs.getString(KEY_RECOVERY_EMAIL_ENC, "") ?: "")
+        set(value) {
+            val encrypted = KeystoreHelper.encrypt(value)
+            prefs.edit().putString(KEY_RECOVERY_EMAIL_ENC, encrypted).apply()
+        }
 
     var pinSalt: String
-        get() = prefs.getString(KEY_PIN_SALT, "") ?: ""
-        set(value) = prefs.edit().putString(KEY_PIN_SALT, value).apply()
+        get() = KeystoreHelper.decrypt(prefs.getString(KEY_PIN_SALT_ENC, "") ?: "")
+        set(value) {
+            val encrypted = KeystoreHelper.encrypt(value)
+            prefs.edit().putString(KEY_PIN_SALT_ENC, encrypted).apply()
+        }
 
     var pinHash: String
-        get() = prefs.getString(KEY_PIN_HASH, "") ?: ""
-        set(value) = prefs.edit().putString(KEY_PIN_HASH, value).apply()
+        get() = KeystoreHelper.decrypt(prefs.getString(KEY_PIN_HASH_ENC, "") ?: "")
+        set(value) {
+            val encrypted = KeystoreHelper.encrypt(value)
+            prefs.edit().putString(KEY_PIN_HASH_ENC, encrypted).apply()
+        }
 
     var totpSecret: String
-        get() = prefs.getString(KEY_TOTP_SECRET, "") ?: ""
-        set(value) = prefs.edit().putString(KEY_TOTP_SECRET, value).apply()
+        get() = KeystoreHelper.decrypt(prefs.getString(KEY_TOTP_SECRET_ENC, "") ?: "")
+        set(value) {
+            val encrypted = KeystoreHelper.encrypt(value)
+            prefs.edit().putString(KEY_TOTP_SECRET_ENC, encrypted).apply()
+        }
 
     var isTotpVerified: Boolean
         get() = prefs.getBoolean(KEY_TOTP_VERIFIED, false)
         set(value) = prefs.edit().putBoolean(KEY_TOTP_VERIFIED, value).apply()
 
     fun saveRecoveryCodes(codes: List<String>) {
-        val set = codes.toSet()
-        prefs.edit().putStringSet(KEY_RECOVERY_CODES, set).apply()
+        val joined = codes.joinToString(",")
+        val encrypted = KeystoreHelper.encrypt(joined)
+        prefs.edit().putString(KEY_RECOVERY_CODES_ENC, encrypted).apply()
     }
 
     fun getRecoveryCodes(): List<String> {
-        val set = prefs.getStringSet(KEY_RECOVERY_CODES, emptySet()) ?: emptySet()
-        return set.toList()
+        val encrypted = prefs.getString(KEY_RECOVERY_CODES_ENC, "") ?: ""
+        val decrypted = KeystoreHelper.decrypt(encrypted)
+        if (decrypted.isEmpty()) return emptyList()
+        return decrypted.split(",")
     }
 
     /**
@@ -54,11 +70,11 @@ class SecurityPreferences(context: Context) {
     companion object {
         private const val PREFS_NAME = "android_helper_security_prefs"
         private const val KEY_ONBOARDING_COMPLETED = "onboarding_completed"
-        private const val KEY_RECOVERY_EMAIL = "recovery_email"
-        private const val KEY_PIN_SALT = "pin_salt"
-        private const val KEY_PIN_HASH = "pin_hash"
-        private const val KEY_TOTP_SECRET = "totp_secret"
+        private const val KEY_RECOVERY_EMAIL_ENC = "recovery_email_enc"
+        private const val KEY_PIN_SALT_ENC = "pin_salt_enc"
+        private const val KEY_PIN_HASH_ENC = "pin_hash_enc"
+        private const val KEY_TOTP_SECRET_ENC = "totp_secret_enc"
         private const val KEY_TOTP_VERIFIED = "totp_verified"
-        private const val KEY_RECOVERY_CODES = "recovery_codes"
+        private const val KEY_RECOVERY_CODES_ENC = "recovery_codes_enc"
     }
 }
