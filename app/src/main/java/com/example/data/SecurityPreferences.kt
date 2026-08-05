@@ -47,6 +47,17 @@ class SecurityPreferences(context: Context) {
         get() = prefs.getBoolean(KEY_TOTP_VERIFIED, false)
         set(value) = prefs.edit().putBoolean(KEY_TOTP_VERIFIED, value).apply()
 
+    var lastFailedAttemptTimestamp: Long
+        get() = prefs.getLong(KEY_LAST_FAILED_ATTEMPT, 0L)
+        set(value) = prefs.edit().putLong(KEY_LAST_FAILED_ATTEMPT, value).apply()
+
+    fun isLockedOut(): Boolean {
+        val lastFailed = lastFailedAttemptTimestamp
+        if (lastFailed == 0L) return false
+        val elapsed = System.currentTimeMillis() - lastFailed
+        return elapsed in 0 until LOCKOUT_DURATION_MS
+    }
+
     fun saveRecoveryCodes(codes: List<String>) {
         val joined = codes.joinToString(",")
         val encrypted = KeystoreHelper.encrypt(joined)
@@ -76,5 +87,7 @@ class SecurityPreferences(context: Context) {
         private const val KEY_TOTP_SECRET_ENC = "totp_secret_enc"
         private const val KEY_TOTP_VERIFIED = "totp_verified"
         private const val KEY_RECOVERY_CODES_ENC = "recovery_codes_enc"
+        private const val KEY_LAST_FAILED_ATTEMPT = "last_failed_attempt"
+        const val LOCKOUT_DURATION_MS = 30_000L
     }
 }

@@ -20,7 +20,8 @@ import androidx.compose.ui.unit.sp
 @Composable
 fun SetupCompletedScreen(
     recoveryEmail: String,
-    onResetOnboarding: () -> Unit
+    onResetOnboarding: () -> Unit,
+    onProceedToApp: (() -> Unit)? = null
 ) {
     Surface(
         modifier = Modifier.fillMaxSize(),
@@ -105,28 +106,53 @@ fun SetupCompletedScreen(
                 )
             }
 
-            // Reset Button
-            OutlinedButton(
-                onClick = onResetOnboarding,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(56.dp)
-                    .testTag("reset_onboarding_button"),
-                shape = RoundedCornerShape(16.dp),
-                colors = ButtonDefaults.outlinedButtonColors(
-                    contentColor = MaterialTheme.colorScheme.error
-                )
-            ) {
-                Icon(
-                    imageVector = Icons.Default.RestartAlt,
-                    contentDescription = null
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = "Reset & Re-run Onboarding",
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
+            Column(modifier = Modifier.fillMaxWidth()) {
+                if (onProceedToApp != null) {
+                    Button(
+                        onClick = onProceedToApp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(56.dp)
+                            .testTag("launch_diagnostic_button"),
+                        shape = RoundedCornerShape(16.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.PlayArrow,
+                            contentDescription = null
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Launch System Diagnostic",
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(12.dp))
+                }
+
+                // Reset Button
+                OutlinedButton(
+                    onClick = onResetOnboarding,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(56.dp)
+                        .testTag("reset_onboarding_button"),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        contentColor = MaterialTheme.colorScheme.error
+                    )
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.RestartAlt,
+                        contentDescription = null
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Reset & Re-run Onboarding",
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
             }
         }
     }

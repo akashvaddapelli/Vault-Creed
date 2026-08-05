@@ -18,7 +18,8 @@ import com.example.ui.onboarding.steps.*
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun OnboardingScreen(
-    viewModel: OnboardingViewModel
+    viewModel: OnboardingViewModel,
+    onProceedToApp: (() -> Unit)? = null
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -33,7 +34,8 @@ fun OnboardingScreen(
     if (uiState.isOnboardingCompleted) {
         SetupCompletedScreen(
             recoveryEmail = uiState.recoveryEmail,
-            onResetOnboarding = { viewModel.resetOnboarding() }
+            onResetOnboarding = { viewModel.resetOnboarding() },
+            onProceedToApp = onProceedToApp
         )
         return
     }
