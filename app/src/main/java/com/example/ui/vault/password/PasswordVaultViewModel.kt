@@ -32,6 +32,15 @@ import com.example.data.storage.model.AuditEventType
 import com.example.data.storage.model.AuditLogSeverity
 import com.example.data.storage.model.ExportDestination
 import com.example.data.storage.model.ExportDestinationMode
+import com.example.data.vault.password.ClipboardSecurityManager
+import com.example.data.vault.password.PasswordCollection
+import com.example.data.vault.password.PasswordExpiry
+import com.example.data.vault.password.PasswordFingerprintUtils
+import com.example.data.vault.password.PasswordHealthEvaluator
+import com.example.data.vault.password.PasswordHealthReport
+import com.example.data.vault.password.PasswordHistoryEntry
+import com.example.data.vault.password.PasswordHistoryManager
+import com.example.data.vault.password.WebsiteUrlValidator
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -61,6 +70,8 @@ enum class PasswordFilterOption(val label: String) {
     FAVORITES("Favorites"),
     WEAK_PASSWORDS("Weak Passwords"),
     STRONG_PASSWORDS("Strong Passwords"),
+    REUSED_PASSWORDS("Reused Passwords"),
+    EXPIRED_PASSWORDS("Expired Passwords"),
     RECENTLY_ADDED("Recently Added"),
     RECENTLY_VIEWED("Recently Viewed")
 }
@@ -72,7 +83,7 @@ sealed interface PasswordVaultUiState {
         val totalCount: Int,
         val activeCount: Int,
         val trashCount: Int,
-        val weakCount: Int
+        val healthReport: PasswordHealthReport
     ) : PasswordVaultUiState
     data class Error(val message: String) : PasswordVaultUiState
 }
@@ -103,13 +114,19 @@ class PasswordVaultViewModel(
     private val _selectedFilter = MutableStateFlow(PasswordFilterOption.ALL)
     val selectedFilter: StateFlow<PasswordFilterOption> = _selectedFilter.asStateFlow()
 
+    private val _selectedCategory = MutableStateFlow<String?>(null)
+    val selectedCategory: StateFlow<String?> = _selectedCategory.asStateFlow()
+
+    private val _selectedCollection = MutableStateFlow<String?>(null)
+    val selectedCollection: StateFlow<String?> = _selectedCollection.asStateFlow()
+
     private val _selectedItemIds = MutableStateFlow<Set<String>>(emptySet())
     val selectedItemIds: StateFlow<Set<String>> = _selectedItemIds.asStateFlow()
 
     private val _isSelectionMode = MutableStateFlow(false)
     val isSelectionMode: StateFlow<Boolean> = _isSelectionMode.asStateFlow()
 
-    // Currently active detail item & temporary decrypted password
+    // Active detail item & decrypted password
     private val _selectedDetailItem = MutableStateFlow<VaultItemPayload.Password?>(null)
     val selectedDetailItem: StateFlow<VaultItemPayload.Password?> = _selectedDetailItem.asStateFlow()
 
@@ -118,6 +135,10 @@ class PasswordVaultViewModel(
 
     private val _isPasswordRevealed = MutableStateFlow(false)
     val isPasswordRevealed: StateFlow<Boolean> = _isPasswordRevealed.asStateFlow()
+
+    // Decrypted History List
+    private val _decryptedHistory = MutableStateFlow<List<Pair<PasswordHistoryEntry, String>>>(emptyList())
+    val decryptedHistory: StateFlow<List<Pair<PasswordHistoryEntry, String>>> = _decryptedHistory.asStateFlow()
 
     private val _userNotice = MutableStateFlow<String?>(null)
     val userNotice: StateFlow<String?> = _userNotice.asStateFlow()
@@ -141,32 +162,60 @@ class PasswordVaultViewModel(
                 _tabMode,
                 _searchQuery,
                 _selectedSort,
-                _selectedFilter
-            ) { passwords: List<VaultItemPayload.Password>, tab: PasswordTabMode, query: String, sort: PasswordSortOption, filter: PasswordFilterOption ->
+                _selectedFilter,
+                _selectedCategory,
+                _selectedCollection
+            ) { args: Array<Any?> ->
+                @Suppress("UNCHECKED_CAST")
+                val passwords = args[0] as List<VaultItemPayload.Password>
+                val tab = args[1] as PasswordTabMode
+                val query = args[2] as String
+                val sort = args[3] as PasswordSortOption
+                val filter = args[4] as PasswordFilterOption
+                val category = args[5] as String?
+                val collection = args[6] as String?
+
                 val activeList = passwords.filter { it.metadata.status == VaultItemStatus.ACTIVE }
                 val trashList = passwords.filter { it.metadata.status == VaultItemStatus.TRASHED }
-                val weakCount = activeList.count {
-                    it.passwordStrength.equals("Very Weak", ignoreCase = true) ||
-                    it.passwordStrength.equals("Weak", ignoreCase = true)
-                }
+
+                // Calculate full Vault Health Report
+                val healthReport = PasswordHealthEvaluator.evaluate(activeList)
 
                 val currentTabList = if (tab == PasswordTabMode.ACTIVE_VAULT) activeList else trashList
 
-                // 1. Metadata-only Search Filtering
-                val searchedList = if (query.isBlank()) {
+                // 1. Category & Collection Filtering
+                val categoryFiltered = if (category.isNull_or_blank_safe()) {
                     currentTabList
                 } else {
-                    currentTabList.filter { p ->
+                    currentTabList.filter { it.categoryName.equals(category, ignoreCase = true) }
+                }
+
+                val collectionFiltered = if (collection.isNull_or_blank_safe()) {
+                    categoryFiltered
+                } else {
+                    categoryFiltered.filter { p ->
+                        PasswordCollection.parseCollectionsJson(p.collectionsJson)
+                            .any { c -> c.equals(collection, ignoreCase = true) }
+                    }
+                }
+
+                // 2. Metadata Search (Website, Username, Email, Category, Collections, Tags, Notes) - No decryption
+                val searchedList = if (query.isBlank()) {
+                    collectionFiltered
+                } else {
+                    collectionFiltered.filter { p ->
                         p.metadata.title.contains(query, ignoreCase = true) ||
                         p.username.contains(query, ignoreCase = true) ||
                         p.email.contains(query, ignoreCase = true) ||
                         p.websiteUrl.contains(query, ignoreCase = true) ||
+                        p.categoryName.contains(query, ignoreCase = true) ||
+                        PasswordCollection.parseCollectionsJson(p.collectionsJson).any { c -> c.contains(query, ignoreCase = true) } ||
                         p.metadata.notes.contains(query, ignoreCase = true) ||
                         p.metadata.tags.any { tag -> tag.name.contains(query, ignoreCase = true) }
                     }
                 }
 
-                // 2. Metadata Filter
+                // 3. Filter Option
                 val filteredList = when (filter) {
                     PasswordFilterOption.ALL -> searchedList
                     PasswordFilterOption.FAVORITES -> searchedList.filter { it.metadata.isFavorite }
@@ -178,11 +227,18 @@ class PasswordVaultViewModel(
                         it.passwordStrength.equals("Strong", ignoreCase = true) ||
                         it.passwordStrength.equals("Very Strong", ignoreCase = true)
                     }
+                    PasswordFilterOption.REUSED_PASSWORDS -> searchedList.filter { p ->
+                        p.passwordFingerprint.isNotBlank() &&
+                        activeList.count { it.passwordFingerprint == p.passwordFingerprint } > 1
+                    }
+                    PasswordFilterOption.EXPIRED_PASSWORDS -> searchedList.filter { p ->
+                        PasswordExpiry.isExpired(p.metadata.modifiedAt, p.expiryIntervalDays)
+                    }
                     PasswordFilterOption.RECENTLY_ADDED -> searchedList.sortedByDescending { it.metadata.createdAt }
                     PasswordFilterOption.RECENTLY_VIEWED -> searchedList.sortedByDescending { it.metadata.lastViewedAt ?: 0L }
                 }
 
-                // 3. Metadata Sorting
+                // 4. Sorting
                 val sortedList = when (sort) {
                     PasswordSortOption.NEWEST -> filteredList.sortedByDescending { it.metadata.createdAt }
                     PasswordSortOption.OLDEST -> filteredList.sortedBy { it.metadata.createdAt }
@@ -197,13 +253,15 @@ class PasswordVaultViewModel(
                     totalCount = currentTabList.size,
                     activeCount = activeList.size,
                     trashCount = trashList.size,
-                    weakCount = weakCount
+                    healthReport = healthReport
                 )
             }.collect { state ->
                 _uiState.value = state
             }
         }
     }
+
+    private fun String?.isNull_or_blank_safe(): Boolean = this == null || this.trim().isEmpty()
 
     fun setTabMode(mode: PasswordTabMode) {
         _tabMode.value = mode
@@ -223,6 +281,14 @@ class PasswordVaultViewModel(
 
     fun setFilterOption(filter: PasswordFilterOption) {
         _selectedFilter.value = filter
+    }
+
+    fun setCategoryFilter(category: String?) {
+        _selectedCategory.value = category
+    }
+
+    fun setCollectionFilter(collection: String?) {
+        _selectedCollection.value = collection
     }
 
     fun toggleSelection(itemId: String) {
@@ -251,23 +317,32 @@ class PasswordVaultViewModel(
         _userNotice.value = null
     }
 
-    // Detail Modal Handlers
+    fun logHealthCheckPerformed() {
+        auditLog(AuditEventType.PASSWORD_HEALTH_CHECKED, "Executed local password health evaluation")
+    }
+
+    // Detail Modal
     fun openDetailModal(item: VaultItemPayload.Password) {
         _selectedDetailItem.value = item
         clearDecryptedPassword()
+        _decryptedHistory.value = emptyList()
 
-        // Update lastViewedAt in Room metadata
         viewModelScope.launch(Dispatchers.IO) {
             metadataService.updateMetadata(item.metadata.id) {
                 it.copy(lastViewedAt = System.currentTimeMillis())
             }
             auditLog(AuditEventType.PASSWORD_VIEWED, "Viewed password metadata for ${item.metadata.title}")
+
+            if (PasswordExpiry.isExpired(item.metadata.modifiedAt, item.expiryIntervalDays)) {
+                auditLog(AuditEventType.PASSWORD_EXPIRED, "Detected expired password credential: ${item.metadata.title}")
+            }
         }
     }
 
     fun closeDetailModal() {
         _selectedDetailItem.value = null
         clearDecryptedPassword()
+        _decryptedHistory.value = emptyList()
     }
 
     fun revealPassword() {
@@ -294,10 +369,43 @@ class PasswordVaultViewModel(
         _isPasswordRevealed.value = false
     }
 
-    fun logCopyAction(label: String) {
+    fun copyWithAutoClear(context: Context, label: String, textToCopy: String) {
         val title = _selectedDetailItem.value?.metadata?.title ?: "Credential"
-        auditLog(AuditEventType.PASSWORD_COPIED, "Copied $label for $title")
-        _userNotice.value = "$label copied to clipboard."
+        ClipboardSecurityManager.copyToClipboardAndScheduleClear(
+            context = context,
+            label = label,
+            sensitiveText = textToCopy,
+            clearDelayMs = 30_000L,
+            scope = viewModelScope,
+            onCleared = {
+                auditLog(AuditEventType.CLIPBOARD_AUTO_CLEARED, "Automatically cleared system clipboard after 30s timeout")
+            }
+        )
+        auditLog(AuditEventType.PASSWORD_COPIED, "Copied $label for $title to clipboard")
+        _userNotice.value = "$label copied to clipboard. Auto-clears in 30s."
+    }
+
+    fun loadPasswordHistory(item: VaultItemPayload.Password) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val historyEntries = PasswordHistoryManager.parseHistoryJson(item.historyJson)
+            if (historyEntries.isEmpty()) {
+                _decryptedHistory.value = emptyList()
+                return@launch
+            }
+
+            val decryptedList = mutableListOf<Pair<PasswordHistoryEntry, String>>()
+            historyEntries.forEach { entry ->
+                try {
+                    val bytes = android.util.Base64.decode(entry.encryptedPassword, android.util.Base64.DEFAULT)
+                    val decrypted = encryptionService.decrypt(bytes).getOrNull()
+                    if (decrypted != null) {
+                        decryptedList.add(Pair(entry, String(decrypted, Charsets.UTF_8)))
+                    }
+                } catch (_: Exception) {}
+            }
+            _decryptedHistory.value = decryptedList
+            auditLog(AuditEventType.PASSWORD_HISTORY_VIEWED, "Unlocked & viewed password history for ${item.metadata.title}")
+        }
     }
 
     // CRUD Handlers
@@ -311,11 +419,34 @@ class PasswordVaultViewModel(
         recoveryEmail: String,
         notes: String,
         tags: List<String>,
-        strengthLabel: String
+        strengthLabel: String,
+        categoryName: String = "Personal",
+        collections: List<String> = emptyList(),
+        expiryIntervalDays: Long = 0L,
+        changeReason: String = "Password Update"
     ) {
         viewModelScope.launch(Dispatchers.IO) {
             val itemId = existingItemId ?: UUID.randomUUID().toString()
             val now = System.currentTimeMillis()
+
+            val normalizedWebsite = WebsiteUrlValidator.normalize(websiteUrl)
+            val fingerprint = PasswordFingerprintUtils.computeFingerprint(passwordText)
+            val collectionsJson = PasswordCollection.toCollectionsJson(collections)
+
+            // Calculate history update if modifying existing password
+            var updatedHistoryJson = _selectedDetailItem.value?.historyJson ?: "[]"
+            if (existingItemId != null) {
+                val oldPayloadResult = storageService.readEncryptedPayload(itemId)
+                oldPayloadResult.onSuccess { oldEncryptedBytes ->
+                    val base64OldEncrypted = android.util.Base64.encodeToString(oldEncryptedBytes, android.util.Base64.DEFAULT)
+                    updatedHistoryJson = PasswordHistoryManager.addHistoryEntry(
+                        existingHistoryJson = updatedHistoryJson,
+                        encryptedOldPassword = base64OldEncrypted,
+                        reason = changeReason
+                    )
+                    auditLog(AuditEventType.PASSWORD_HISTORY_CREATED, "Preserved historical encrypted password for $title")
+                }
+            }
 
             // 1. Encrypt plaintext password string
             val passwordBytes = passwordText.toByteArray(Charsets.UTF_8)
@@ -345,14 +476,27 @@ class PasswordVaultViewModel(
                     // 4. Build VaultItemPayload.Password
                     val payload = VaultItemPayload.Password(
                         metadata = baseMetadata,
-                        websiteUrl = websiteUrl,
+                        websiteUrl = normalizedWebsite,
                         username = username,
                         email = email,
                         encryptedPasswordRef = itemId,
                         recoveryEmail = recoveryEmail,
                         passwordStrength = strengthLabel,
-                        strengthScorePlaceholder = 100
+                        strengthScorePlaceholder = 100,
+                        passwordFingerprint = fingerprint,
+                        categoryName = categoryName,
+                        collectionsJson = collectionsJson,
+                        expiryIntervalDays = expiryIntervalDays,
+                        historyJson = updatedHistoryJson
                     )
+
+                    // Audit category / collection / reuse events
+                    if (_selectedDetailItem.value?.categoryName != categoryName) {
+                        auditLog(AuditEventType.PASSWORD_CATEGORY_CHANGED, "Category changed to $categoryName for $title")
+                    }
+                    if (_selectedDetailItem.value?.collectionsJson != collectionsJson) {
+                        auditLog(AuditEventType.PASSWORD_COLLECTION_CHANGED, "Collections updated for $title")
+                    }
 
                     // 5. Save metadata with payload into Room DB
                     metadataService.saveMetadataWithPayload(payload).onSuccess {

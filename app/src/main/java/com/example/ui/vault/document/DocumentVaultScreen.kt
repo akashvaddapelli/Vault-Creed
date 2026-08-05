@@ -1,0 +1,508 @@
+package com.example.ui.vault.document
+
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+
+/**
+ * Material 3 Document Vault Screen.
+ * Provides SAF import launcher, metadata-only search, sorting, horizontal filter chips,
+ * multi-selection operations, and secure PIN-protected zero-disk-trace viewer integration.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun DocumentVaultScreen(
+    viewModel: DocumentVaultViewModel,
+    onBackClicked: () -> Unit
+) {
+    val context = LocalContext.current
+
+    val tabMode by viewModel.tabMode.collectAsState()
+    val searchQuery by viewModel.searchQuery.collectAsState()
+    val sortOption by viewModel.sortOption.collectAsState()
+    val filterOption by viewModel.filterOption.collectAsState()
+    val selectedItemIds by viewModel.selectedItemIds.collectAsState()
+    val isSelectionMode by viewModel.isSelectionMode.collectAsState()
+    val isGridView by viewModel.isGridView.collectAsState()
+    val activeViewingItem by viewModel.activeViewingItem.collectAsState()
+    val decryptedBytesState by viewModel.decryptedBytesState.collectAsState()
+    val isViewerLoading by viewModel.isViewerLoading.collectAsState()
+    val viewerError by viewModel.viewerError.collectAsState()
+    val importProgress by viewModel.importProgress.collectAsState()
+    val filteredDocuments by viewModel.filteredDocuments.collectAsState()
+    val activeDocuments by viewModel.activeDocuments.collectAsState()
+    val trashedDocuments by viewModel.trashedDocuments.collectAsState()
+    val confirmationDialog by viewModel.confirmationDialog.collectAsState()
+
+    var isSearchActive by remember { mutableStateOf(false) }
+    var isSortMenuExpanded by remember { mutableStateOf(false) }
+
+    // SAF Document Picker Launcher
+    val safDocumentPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris: List<Uri> ->
+        if (uris.isNotEmpty()) {
+            viewModel.importDocuments(context, uris)
+        }
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = {
+                    if (isSearchActive) {
+                        OutlinedTextField(
+                            value = searchQuery,
+                            onValueChange = { viewModel.setSearchQuery(it) },
+                            placeholder = { Text("Search document metadata...") },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("document_search_input"),
+                            trailingIcon = {
+                                IconButton(onClick = {
+                                    viewModel.setSearchQuery("")
+                                    isSearchActive = false
+                                }) {
+                                    Icon(imageVector = Icons.Default.Close, contentDescription = "Close Search")
+                                }
+                            }
+                        )
+                    } else {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Default.Description,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(24.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = if (tabMode == DocumentTabMode.SECURE_TRASH) "Document Trash" else "Document Vault",
+                                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
+                            )
+                        }
+                    }
+                },
+                navigationIcon = {
+                    IconButton(
+                        onClick = onBackClicked,
+                        modifier = Modifier.testTag("document_vault_back_button")
+                    ) {
+                        Icon(imageVector = Icons.Default.ArrowBack, contentDescription = "Back to Vault Home")
+                    }
+                },
+                actions = {
+                    if (!isSearchActive) {
+                        IconButton(
+                            onClick = { isSearchActive = true },
+                            modifier = Modifier.testTag("document_search_button")
+                        ) {
+                            Icon(imageVector = Icons.Default.Search, contentDescription = "Search Documents")
+                        }
+                    }
+
+                    IconButton(
+                        onClick = { viewModel.toggleGridView(!isGridView) },
+                        modifier = Modifier.testTag("document_layout_toggle")
+                    ) {
+                        Icon(
+                            imageVector = if (isGridView) Icons.Default.ViewList else Icons.Default.GridView,
+                            contentDescription = "Toggle Grid/List View"
+                        )
+                    }
+
+                    Box {
+                        IconButton(
+                            onClick = { isSortMenuExpanded = true },
+                            modifier = Modifier.testTag("document_sort_button")
+                        ) {
+                            Icon(imageVector = Icons.Default.Sort, contentDescription = "Sort Options")
+                        }
+                        DropdownMenu(
+                            expanded = isSortMenuExpanded,
+                            onDismissRequest = { isSortMenuExpanded = false }
+                        ) {
+                            DocumentSortOption.values().forEach { option ->
+                                DropdownMenuItem(
+                                    text = { Text(option.displayName) },
+                                    onClick = {
+                                        viewModel.setSortOption(option)
+                                        isSortMenuExpanded = false
+                                    },
+                                    leadingIcon = {
+                                        if (sortOption == option) {
+                                            Icon(imageVector = Icons.Default.Check, contentDescription = null)
+                                        }
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+            )
+        },
+        floatingActionButton = {
+            if (tabMode == DocumentTabMode.ACTIVE_VAULT) {
+                ExtendedFloatingActionButton(
+                    onClick = { safDocumentPicker.launch(arrayOf("*/*")) },
+                    modifier = Modifier.testTag("document_import_fab"),
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    icon = { Icon(imageVector = Icons.Default.UploadFile, contentDescription = null) },
+                    text = { Text("Import Documents") }
+                )
+            }
+        }
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+        ) {
+            // Tab Selector
+            TabRow(
+                selectedTabIndex = if (tabMode == DocumentTabMode.SECURE_TRASH) 1 else 0,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Tab(
+                    selected = tabMode == DocumentTabMode.ACTIVE_VAULT,
+                    onClick = { viewModel.setTabMode(DocumentTabMode.ACTIVE_VAULT) },
+                    text = { Text("Active Vault (${activeDocuments.size})") },
+                    icon = { Icon(imageVector = Icons.Default.Folder, contentDescription = null) },
+                    modifier = Modifier.testTag("document_active_tab")
+                )
+                Tab(
+                    selected = tabMode == DocumentTabMode.SECURE_TRASH,
+                    onClick = { viewModel.setTabMode(DocumentTabMode.SECURE_TRASH) },
+                    text = { Text("Secure Trash (${trashedDocuments.size})") },
+                    icon = { Icon(imageVector = Icons.Default.Delete, contentDescription = null) },
+                    modifier = Modifier.testTag("document_trash_tab")
+                )
+            }
+
+            // Multi-Selection Action Bar
+            AnimatedVisibility(
+                visible = isSelectionMode,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut()
+            ) {
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "${selectedItemIds.size} selected",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                        Row {
+                            if (tabMode == DocumentTabMode.ACTIVE_VAULT) {
+                                IconButton(
+                                    onClick = { viewModel.requestConfirmation(DocumentConfirmationType.MOVE_TO_TRASH) },
+                                    modifier = Modifier.testTag("document_bulk_trash_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Delete,
+                                        contentDescription = "Move to Trash",
+                                        tint = MaterialTheme.colorScheme.error
+                                    )
+                                }
+                            } else {
+                                IconButton(
+                                    onClick = { viewModel.requestConfirmation(DocumentConfirmationType.RESTORE) },
+                                    modifier = Modifier.testTag("document_bulk_restore_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Restore,
+                                        contentDescription = "Restore Selected",
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { viewModel.requestConfirmation(DocumentConfirmationType.PERMANENT_DELETE) },
+                                    modifier = Modifier.testTag("document_bulk_purge_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.DeleteForever,
+                                        contentDescription = "Delete Permanently",
+                                        tint = MaterialTheme.colorScheme.error
+                                    )
+                                }
+                            }
+                            IconButton(onClick = { viewModel.clearSelection() }) {
+                                Icon(imageVector = Icons.Default.Close, contentDescription = "Clear Selection")
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Horizontal Filter Chips
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                DocumentFilterOption.values().forEach { filter ->
+                    FilterChip(
+                        selected = filterOption == filter,
+                        onClick = { viewModel.setFilterOption(filter) },
+                        label = { Text(filter.displayName) },
+                        modifier = Modifier.testTag("filter_chip_${filter.name.lowercase()}")
+                    )
+                }
+            }
+
+            // Documents List / Grid
+            if (filteredDocuments.isEmpty()) {
+                EmptyDocumentVaultState(
+                    isTrashTab = tabMode == DocumentTabMode.SECURE_TRASH,
+                    searchQuery = searchQuery,
+                    onImportClicked = { safDocumentPicker.launch(arrayOf("*/*")) }
+                )
+            } else {
+                if (isGridView) {
+                    LazyVerticalGrid(
+                        columns = GridCells.Adaptive(minSize = 160.dp),
+                        contentPadding = PaddingValues(16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        items(filteredDocuments, key = { it.metadata.id }) { payload ->
+                            DocumentCard(
+                                payload = payload,
+                                isSelectionMode = isSelectionMode,
+                                isSelected = selectedItemIds.contains(payload.metadata.id),
+                                onCardClicked = { viewModel.openDocumentViewer(payload) },
+                                onLongClicked = { viewModel.toggleSelection(payload.metadata.id) },
+                                onFavoriteToggled = { viewModel.toggleFavorite(payload) },
+                                onSelectionToggled = { viewModel.toggleSelection(payload.metadata.id) }
+                            )
+                        }
+                    }
+                } else {
+                    LazyColumn(
+                        contentPadding = PaddingValues(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        items(filteredDocuments, key = { it.metadata.id }) { payload ->
+                            DocumentCard(
+                                payload = payload,
+                                isSelectionMode = isSelectionMode,
+                                isSelected = selectedItemIds.contains(payload.metadata.id),
+                                onCardClicked = { viewModel.openDocumentViewer(payload) },
+                                onLongClicked = { viewModel.toggleSelection(payload.metadata.id) },
+                                onFavoriteToggled = { viewModel.toggleFavorite(payload) },
+                                onSelectionToggled = { viewModel.toggleSelection(payload.metadata.id) }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Confirmation Dialogs
+    confirmationDialog?.let { dialogType ->
+        val selectedItems = filteredDocuments.filter { selectedItemIds.contains(it.metadata.id) }
+        AlertDialog(
+            onDismissRequest = { viewModel.dismissConfirmationDialog() },
+            title = {
+                Text(
+                    when (dialogType) {
+                        DocumentConfirmationType.MOVE_TO_TRASH -> "Move to Secure Trash?"
+                        DocumentConfirmationType.PERMANENT_DELETE -> "Delete Permanently?"
+                        DocumentConfirmationType.RESTORE -> "Restore Documents?"
+                    }
+                )
+            },
+            text = {
+                Text(
+                    when (dialogType) {
+                        DocumentConfirmationType.MOVE_TO_TRASH -> "Selected ${selectedItems.size} document(s) will be moved to Secure Trash. You can restore them anytime before retention expiry."
+                        DocumentConfirmationType.PERMANENT_DELETE -> "Selected ${selectedItems.size} document(s) will be permanently purged from encrypted storage. This action CANNOT be undone."
+                        DocumentConfirmationType.RESTORE -> "Restore ${selectedItems.size} document(s) back to the Active Document Vault?"
+                    }
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        when (dialogType) {
+                            DocumentConfirmationType.MOVE_TO_TRASH -> viewModel.confirmMoveToTrash(selectedItems)
+                            DocumentConfirmationType.PERMANENT_DELETE -> viewModel.confirmPermanentDelete(selectedItems)
+                            DocumentConfirmationType.RESTORE -> viewModel.confirmRestore(selectedItems)
+                        }
+                    }
+                ) {
+                    Text(
+                        when (dialogType) {
+                            DocumentConfirmationType.MOVE_TO_TRASH -> "Move to Trash"
+                            DocumentConfirmationType.PERMANENT_DELETE -> "Delete Forever"
+                            DocumentConfirmationType.RESTORE -> "Restore"
+                        },
+                        color = if (dialogType == DocumentConfirmationType.PERMANENT_DELETE) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { viewModel.dismissConfirmationDialog() }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    // Import Progress Dialog
+    importProgress?.let { progress ->
+        AlertDialog(
+            onDismissRequest = { if (progress.isFinished) viewModel.dismissImportProgress() },
+            title = { Text(if (progress.isFinished) "Import Completed" else "Encrypting Documents...") },
+            text = {
+                Column {
+                    if (!progress.isFinished) {
+                        LinearProgressIndicator(
+                            progress = {
+                                if (progress.totalCount > 0) progress.processedCount.toFloat() / progress.totalCount else 0f
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = "Importing file ${progress.processedCount + 1} of ${progress.totalCount}: ${progress.currentFileName}",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    } else {
+                        Text("Successfully imported: ${progress.importedItems.size}")
+                        if (progress.duplicatesCount > 0) {
+                            Text("Duplicates skipped: ${progress.duplicatesCount}")
+                        }
+                        if (progress.failedItems.isNotEmpty()) {
+                            Text(
+                                "Quarantined / Failed: ${progress.failedItems.size}",
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                if (progress.isFinished) {
+                    TextButton(onClick = { viewModel.dismissImportProgress() }) {
+                        Text("Done")
+                    }
+                }
+            }
+        )
+    }
+
+    // Secure Document Viewer Overlay
+    activeViewingItem?.let { payload ->
+        SecureDocumentViewer(
+            payload = payload,
+            decryptedBytes = decryptedBytesState,
+            isLoading = isViewerLoading,
+            errorMessage = viewerError,
+            onClose = { viewModel.closeDocumentViewer() },
+            onExportRequested = { viewModel.exportDocument(context, payload) }
+        )
+    }
+}
+
+@Composable
+private fun EmptyDocumentVaultState(
+    isTrashTab: Boolean,
+    searchQuery: String,
+    onImportClicked: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(24.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(80.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = if (isTrashTab) Icons.Default.DeleteOutline else Icons.Default.Description,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(40.dp)
+                )
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            Text(
+                text = if (searchQuery.isNotBlank()) "No Matching Documents Found" else if (isTrashTab) "Secure Trash Empty" else "No Documents Stored",
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.onBackground
+            )
+
+            Spacer(modifier = Modifier.height(4.dp))
+
+            Text(
+                text = if (searchQuery.isNotBlank()) "Try broadening your search query or filter." else if (isTrashTab) "Deleted documents will appear here temporarily before permanent purge." else "Import PDF, Office, Text, or Archive files to secure them with hardware-backed AES-256 encryption.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
+            )
+
+            if (!isTrashTab && searchQuery.isBlank()) {
+                Spacer(modifier = Modifier.height(20.dp))
+                Button(
+                    onClick = onImportClicked,
+                    modifier = Modifier.testTag("document_empty_import_button")
+                ) {
+                    Icon(imageVector = Icons.Default.UploadFile, contentDescription = null)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Select Document File")
+                }
+            }
+        }
+    }
+}

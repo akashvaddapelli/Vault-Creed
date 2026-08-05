@@ -41,6 +41,8 @@ object VaultEntityMapper {
                     put("documentType", payload.documentType.name)
                     put("pageCount", payload.pageCount ?: -1)
                     put("mimeType", payload.mimeType)
+                    put("extension", payload.extension)
+                    put("documentCategory", payload.documentCategory)
                 }
                 is VaultItemPayload.Password -> {
                     put("websiteUrl", payload.websiteUrl)
@@ -50,6 +52,11 @@ object VaultEntityMapper {
                     put("recoveryEmail", payload.recoveryEmail)
                     put("passwordStrength", payload.passwordStrength)
                     put("strengthScorePlaceholder", payload.strengthScorePlaceholder)
+                    put("passwordFingerprint", payload.passwordFingerprint)
+                    put("categoryName", payload.categoryName)
+                    put("collectionsJson", payload.collectionsJson)
+                    put("expiryIntervalDays", payload.expiryIntervalDays)
+                    put("historyJson", payload.historyJson)
                 }
                 is VaultItemPayload.Note -> {
                     put("encryptedContentRef", payload.encryptedContentRef)
@@ -217,7 +224,9 @@ object VaultEntityMapper {
                 metadata = baseItem,
                 documentType = try { DocumentType.valueOf(json.optString("documentType", "PDF")) } catch (_: Exception) { DocumentType.PDF },
                 pageCount = json.optInt("pageCount", -1).takeIf { it >= 0 },
-                mimeType = json.optString("mimeType", "application/pdf")
+                mimeType = json.optString("mimeType", "application/pdf"),
+                extension = json.optString("extension", ""),
+                documentCategory = json.optString("documentCategory", "Other")
             )
             "PASSWORD" -> VaultItemPayload.Password(
                 metadata = baseItem,
@@ -227,7 +236,12 @@ object VaultEntityMapper {
                 encryptedPasswordRef = json.optString("encryptedPasswordRef", ""),
                 recoveryEmail = json.optString("recoveryEmail", ""),
                 passwordStrength = json.optString("passwordStrength", "Medium"),
-                strengthScorePlaceholder = json.optInt("strengthScorePlaceholder", 0)
+                strengthScorePlaceholder = json.optInt("strengthScorePlaceholder", 0),
+                passwordFingerprint = json.optString("passwordFingerprint", ""),
+                categoryName = json.optString("categoryName", "Personal"),
+                collectionsJson = json.optString("collectionsJson", "[]"),
+                expiryIntervalDays = json.optLong("expiryIntervalDays", 0L),
+                historyJson = json.optString("historyJson", "[]")
             )
             "NOTE" -> VaultItemPayload.Note(
                 metadata = baseItem,

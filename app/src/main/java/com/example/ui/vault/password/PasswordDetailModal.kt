@@ -1,11 +1,8 @@
 package com.example.ui.vault.password
 
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.view.WindowManager
 import androidx.compose.animation.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -26,7 +23,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -36,17 +32,23 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
 import com.example.data.model.VaultItemPayload
+import com.example.data.vault.password.PasswordCollection
+import com.example.data.vault.password.PasswordExpiry
+import com.example.data.vault.password.PasswordHistoryEntry
 import kotlinx.coroutines.delay
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 
 /**
  * Secure Password Detail Dialog.
  * Security Features:
- * - Enforces FLAG_SECURE on the dialog window to prevent screenshot capture or screen recording
+ * - Enforces FLAG_SECURE on the dialog window
  * - Masked password field (••••••••) by default
  * - Temporary reveal for 15 seconds with visual countdown progress bar
- * - Immediate zero-out memory clearing of decrypted password on modal dismiss or timer expiry
- * - Secure Clipboard copy actions for Username, Email, and Password with user notifications
+ * - Auto-clear clipboard integration
+ * - Reused password warning banner
+ * - Historical encrypted password entries viewer
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -54,16 +56,19 @@ fun PasswordDetailModal(
     item: VaultItemPayload.Password,
     decryptedPassword: String?,
     isRevealed: Boolean,
+    decryptedHistory: List<Pair<PasswordHistoryEntry, String>> = emptyList(),
+    isReused: Boolean = false,
     onRevealRequested: () -> Unit,
     onHideRequested: () -> Unit,
-    onCopyAction: (label: String) -> Unit,
+    onLoadHistoryRequested: () -> Unit,
+    onCopyWithAutoClear: (label: String, textToCopy: String) -> Unit,
     onEditRequested: () -> Unit,
     onDeleteRequested: () -> Unit,
     onClose: () -> Unit
 ) {
     val context = LocalContext.current
     var remainingSeconds by remember { mutableStateOf(15) }
-    val snackbarHostState = remember { SnackbarHostState() }
+    var isHistoryExpanded by remember { mutableStateOf(false) }
 
     // Auto-hide countdown timer for temporary password reveal (15s default)
     LaunchedEffect(isRevealed) {
@@ -77,11 +82,18 @@ fun PasswordDetailModal(
         }
     }
 
-    // Zero-out cleanup on disposal
     DisposableEffect(Unit) {
         onDispose {
             onHideRequested()
         }
+    }
+
+    val collections = remember(item.collectionsJson) {
+        PasswordCollection.parseCollectionsJson(item.collectionsJson)
+    }
+
+    val expiryStatus = remember(item.metadata.modifiedAt, item.expiryIntervalDays) {
+        PasswordExpiry.calculateStatus(item.metadata.modifiedAt, item.expiryIntervalDays)
     }
 
     Dialog(
@@ -97,7 +109,7 @@ fun PasswordDetailModal(
         Surface(
             modifier = Modifier
                 .fillMaxWidth(0.92f)
-                .fillMaxHeight(0.85f)
+                .fillMaxHeight(0.88f)
                 .clip(RoundedCornerShape(24.dp))
                 .testTag("password_detail_dialog"),
             color = MaterialTheme.colorScheme.surface,
@@ -146,8 +158,7 @@ fun PasswordDetailModal(
                             }
                         }
                     )
-                },
-                snackbarHost = { SnackbarHost(hostState = snackbarHostState) }
+                }
             ) { innerPadding ->
                 Column(
                     modifier = Modifier
@@ -157,7 +168,35 @@ fun PasswordDetailModal(
                         .padding(20.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
-                    // Header Banner with Title & Strength
+                    // Reused Password Warning Banner
+                    if (isReused) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = Color(0xFFFFEBEE),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE53935)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(14.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Warning,
+                                    contentDescription = null,
+                                    tint = Color(0xFFE53935),
+                                    modifier = Modifier.size(22.dp)
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Text(
+                                    text = "This password is used across multiple accounts. Reusing passwords increases breach risks.",
+                                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold),
+                                    color = Color(0xFFD32F2F)
+                                )
+                            }
+                        }
+                    }
+
+                    // Header Banner with Title & Category
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(16.dp),
@@ -188,17 +227,22 @@ fun PasswordDetailModal(
                                     style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                                     color = MaterialTheme.colorScheme.onPrimaryContainer
                                 )
-                                Spacer(modifier = Modifier.height(2.dp))
+                                Spacer(modifier = Modifier.height(4.dp))
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(
-                                        imageVector = Icons.Default.Shield,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = MaterialTheme.colorScheme.secondaryContainer
+                                    ) {
+                                        Text(
+                                            text = item.categoryName,
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(8.dp))
                                     Text(
-                                        text = "Strength: ${item.passwordStrength} • Hardware Protected",
+                                        text = "Strength: ${item.passwordStrength}",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
                                     )
@@ -207,7 +251,7 @@ fun PasswordDetailModal(
                         }
                     }
 
-                    // Password Field Card with Temporary Reveal Timer
+                    // Password Field Card with Auto-Hide Reveal Timer
                     ElevatedCard(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(16.dp),
@@ -285,8 +329,7 @@ fun PasswordDetailModal(
                                     IconButton(
                                         onClick = {
                                             if (!decryptedPassword.isNullOrEmpty()) {
-                                                copyToClipboard(context, "Password", decryptedPassword)
-                                                onCopyAction("Password")
+                                                onCopyWithAutoClear("Password", decryptedPassword)
                                             } else {
                                                 onRevealRequested()
                                             }
@@ -313,30 +356,24 @@ fun PasswordDetailModal(
                         }
                     }
 
-                    // Username Field Card
+                    // Username Card
                     if (item.username.isNotBlank()) {
                         DetailItemCard(
                             label = "USERNAME",
                             value = item.username,
                             icon = Icons.Default.Person,
-                            onCopy = {
-                                copyToClipboard(context, "Username", item.username)
-                                onCopyAction("Username")
-                            },
+                            onCopy = { onCopyWithAutoClear("Username", item.username) },
                             testTag = "detail_username_card"
                         )
                     }
 
-                    // Email Field Card
+                    // Email Card
                     if (item.email.isNotBlank()) {
                         DetailItemCard(
                             label = "EMAIL",
                             value = item.email,
                             icon = Icons.Default.Email,
-                            onCopy = {
-                                copyToClipboard(context, "Email", item.email)
-                                onCopyAction("Email")
-                            },
+                            onCopy = { onCopyWithAutoClear("Email", item.email) },
                             testTag = "detail_email_card"
                         )
                     }
@@ -370,16 +407,8 @@ fun PasswordDetailModal(
                                     )
 
                                     Row {
-                                        IconButton(
-                                            onClick = {
-                                                copyToClipboard(context, "Website URL", item.websiteUrl)
-                                                onCopyAction("Website URL")
-                                            }
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Outlined.ContentCopy,
-                                                contentDescription = "Copy URL"
-                                            )
+                                        IconButton(onClick = { onCopyWithAutoClear("Website URL", item.websiteUrl) }) {
+                                            Icon(imageVector = Icons.Outlined.ContentCopy, contentDescription = "Copy URL")
                                         }
 
                                         IconButton(
@@ -406,41 +435,115 @@ fun PasswordDetailModal(
                         }
                     }
 
-                    // Recovery Email Card
-                    if (item.recoveryEmail.isNotBlank()) {
-                        DetailItemCard(
-                            label = "RECOVERY EMAIL",
-                            value = item.recoveryEmail,
-                            icon = Icons.Default.AlternateEmail,
-                            onCopy = {
-                                copyToClipboard(context, "Recovery Email", item.recoveryEmail)
-                                onCopyAction("Recovery Email")
-                            },
-                            testTag = "detail_recovery_email_card"
-                        )
+                    // Collections
+                    if (collections.isNotEmpty()) {
+                        Column {
+                            Text(
+                                text = "COLLECTIONS",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                collections.forEach { col ->
+                                    SuggestionChip(
+                                        onClick = {},
+                                        label = { Text(col, style = MaterialTheme.typography.labelSmall) }
+                                    )
+                                }
+                            }
+                        }
                     }
 
-                    // Notes Section
-                    if (item.metadata.notes.isNotBlank()) {
-                        ElevatedCard(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(16.dp)
-                        ) {
-                            Column(modifier = Modifier.padding(16.dp)) {
-                                Text(
-                                    text = "NOTES",
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontWeight = FontWeight.Bold,
-                                        letterSpacing = 1.sp
-                                    ),
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                                Spacer(modifier = Modifier.height(6.dp))
-                                Text(
-                                    text = item.metadata.notes,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
+                    // Password History Section
+                    ElevatedCard(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(16.dp)
+                    ) {
+                        Column(modifier = Modifier.padding(16.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        imageVector = Icons.Default.History,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = "PASSWORD HISTORY",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontWeight = FontWeight.Bold,
+                                            letterSpacing = 1.sp
+                                        ),
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+
+                                TextButton(
+                                    onClick = {
+                                        if (!isHistoryExpanded) {
+                                            onLoadHistoryRequested()
+                                        }
+                                        isHistoryExpanded = !isHistoryExpanded
+                                    }
+                                ) {
+                                    Text(if (isHistoryExpanded) "Hide History" else "View History")
+                                }
+                            }
+
+                            AnimatedVisibility(visible = isHistoryExpanded) {
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 10.dp)
+                                ) {
+                                    if (decryptedHistory.isEmpty()) {
+                                        Text(
+                                            text = "No previous password history available.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.outline
+                                        )
+                                    } else {
+                                        decryptedHistory.forEach { (entry, decryptedOldPass) ->
+                                            val formattedTime = SimpleDateFormat("MMM dd, yyyy HH:mm", Locale.getDefault()).format(Date(entry.timestamp))
+                                            Surface(
+                                                shape = RoundedCornerShape(10.dp),
+                                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    modifier = Modifier.padding(10.dp)
+                                                ) {
+                                                    Column(modifier = Modifier.weight(1f)) {
+                                                        Text(
+                                                            text = decryptedOldPass,
+                                                            style = MaterialTheme.typography.bodyMedium.copy(
+                                                                fontFamily = FontFamily.Monospace,
+                                                                fontWeight = FontWeight.Bold
+                                                            )
+                                                        )
+                                                        Text(
+                                                            text = "$formattedTime • ${entry.reason}",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = MaterialTheme.colorScheme.outline
+                                                        )
+                                                    }
+                                                    IconButton(onClick = { onCopyWithAutoClear("Previous Password", decryptedOldPass) }) {
+                                                        Icon(imageVector = Icons.Outlined.ContentCopy, contentDescription = "Copy")
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -457,7 +560,7 @@ fun PasswordDetailModal(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(
-                                text = "Security Profile Version: ${item.metadata.securityProfileVersion} (AES-256-GCM)",
+                                text = "AES-256-GCM Encrypted • Expiry: ${expiryStatus.label}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.outline
                             )
@@ -533,10 +636,4 @@ private fun DetailItemCard(
             }
         }
     }
-}
-
-private fun copyToClipboard(context: Context, label: String, text: String) {
-    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-    val clip = ClipData.newPlainText(label, text)
-    clipboard?.setPrimaryClip(clip)
 }

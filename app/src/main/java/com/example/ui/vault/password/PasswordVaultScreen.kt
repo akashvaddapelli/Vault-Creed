@@ -4,12 +4,14 @@ import androidx.compose.animation.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.HealthAndSafety
 import androidx.compose.material.icons.outlined.IosShare
 import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material3.*
@@ -18,21 +20,23 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.VaultItemPayload
+import com.example.data.vault.password.PasswordCategory
 
 /**
  * Main Screen for Password Vault Management.
  * Features:
  * - Search & Filter bar for credentials metadata
- * - Sort options (Newest, Oldest, A-Z, Z-A, Favorites, Recently Modified)
- * - Tabs for Active Vault vs Secure Trash
- * - Multi-selection bulk operations (Move to trash, Restore, Permanent delete, Secure export)
- * - Weak Password Security Alert Banner
+ * - Category and Collection filter chips
+ * - Health Dashboard Sheet launcher
+ * - Password reuse warning indicators
+ * - Multi-selection bulk operations
  * - Integration with PasswordDetailModal & PasswordEditorDialog
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -41,25 +45,29 @@ fun PasswordVaultScreen(
     viewModel: PasswordVaultViewModel,
     onBackClicked: () -> Unit
 ) {
+    val context = LocalContext.current
     val uiState by viewModel.uiState.collectAsState()
     val tabMode by viewModel.tabMode.collectAsState()
     val searchQuery by viewModel.searchQuery.collectAsState()
     val selectedSort by viewModel.selectedSort.collectAsState()
     val selectedFilter by viewModel.selectedFilter.collectAsState()
+    val selectedCategory by viewModel.selectedCategory.collectAsState()
+    val selectedCollection by viewModel.selectedCollection.collectAsState()
     val selectedIds by viewModel.selectedItemIds.collectAsState()
     val isSelectionMode by viewModel.isSelectionMode.collectAsState()
 
     val selectedDetailItem by viewModel.selectedDetailItem.collectAsState()
     val decryptedPassword by viewModel.decryptedPassword.collectAsState()
     val isPasswordRevealed by viewModel.isPasswordRevealed.collectAsState()
+    val decryptedHistory by viewModel.decryptedHistory.collectAsState()
     val userNotice by viewModel.userNotice.collectAsState()
 
     var isSearchExpanded by remember { mutableStateOf(false) }
     var isSortMenuExpanded by remember { mutableStateOf(false) }
+    var showHealthDashboard by remember { mutableStateOf(false) }
     var showEditorDialog by remember { mutableStateOf(false) }
     var editingItem by remember { mutableStateOf<VaultItemPayload.Password?>(null) }
 
-    // Confirmation dialog state
     var confirmDialogAction by remember { mutableStateOf<String?>(null) }
 
     val snackbarHostState = remember { SnackbarHostState() }
@@ -79,7 +87,7 @@ fun PasswordVaultScreen(
                         OutlinedTextField(
                             value = searchQuery,
                             onValueChange = { viewModel.setSearchQuery(it) },
-                            placeholder = { Text("Search credentials...") },
+                            placeholder = { Text("Search website, email, notes...") },
                             singleLine = true,
                             trailingIcon = {
                                 IconButton(onClick = {
@@ -134,6 +142,21 @@ fun PasswordVaultScreen(
                 },
                 actions = {
                     if (!isSearchExpanded && !isSelectionMode) {
+                        // Health Dashboard Launcher
+                        IconButton(
+                            onClick = {
+                                viewModel.logHealthCheckPerformed()
+                                showHealthDashboard = true
+                            },
+                            modifier = Modifier.testTag("health_dashboard_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.HealthAndSafety,
+                                contentDescription = "Password Health & Insights",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+
                         IconButton(
                             onClick = { isSearchExpanded = true },
                             modifier = Modifier.testTag("password_vault_search_button")
@@ -262,7 +285,7 @@ fun PasswordVaultScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            // Tab Header (Active Vault vs Secure Trash)
+            // Tab Header
             TabRow(
                 selectedTabIndex = tabMode.ordinal,
                 modifier = Modifier.fillMaxWidth()
@@ -282,18 +305,41 @@ fun PasswordVaultScreen(
                 }
             }
 
-            // Filter Chips Bar
+            // Filter Chips Horizontal Scroll
+            LazyRow(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                item {
+                    FilterChip(
+                        selected = selectedCategory == null,
+                        onClick = { viewModel.setCategoryFilter(null) },
+                        label = { Text("All Categories") }
+                    )
+                }
+                items(PasswordCategory.DEFAULTS) { cat ->
+                    FilterChip(
+                        selected = selectedCategory == cat,
+                        onClick = { viewModel.setCategoryFilter(if (selectedCategory == cat) null else cat) },
+                        label = { Text(cat) }
+                    )
+                }
+            }
+
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                    .padding(horizontal = 16.dp, vertical = 2.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 val filters = listOf(
                     PasswordFilterOption.ALL,
                     PasswordFilterOption.FAVORITES,
                     PasswordFilterOption.WEAK_PASSWORDS,
-                    PasswordFilterOption.STRONG_PASSWORDS
+                    PasswordFilterOption.REUSED_PASSWORDS,
+                    PasswordFilterOption.EXPIRED_PASSWORDS
                 )
 
                 filters.forEach { filter ->
@@ -306,7 +352,6 @@ fun PasswordVaultScreen(
                 }
             }
 
-            // Content Body based on UI State
             when (val state = uiState) {
                 is PasswordVaultUiState.Loading -> {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -323,8 +368,8 @@ fun PasswordVaultScreen(
                         EmptyStateView(tabMode = tabMode)
                     } else {
                         Column(modifier = Modifier.fillMaxSize()) {
-                            // Weak Password Alert Banner
-                            if (tabMode == PasswordTabMode.ACTIVE_VAULT && state.weakCount > 0) {
+                            // Weak / Reused Alert Banner
+                            if (tabMode == PasswordTabMode.ACTIVE_VAULT && (state.healthReport.weakCount > 0 || state.healthReport.reusedPasswordsCount > 0)) {
                                 Surface(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -344,7 +389,7 @@ fun PasswordVaultScreen(
                                         )
                                         Spacer(modifier = Modifier.width(10.dp))
                                         Text(
-                                            text = "${state.weakCount} weak password(s) detected. Consider updating them for better security.",
+                                            text = "Health Alert: ${state.healthReport.weakCount} weak & ${state.healthReport.reusedPasswordsCount} reused password(s) detected.",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onErrorContainer
                                         )
@@ -363,11 +408,14 @@ fun PasswordVaultScreen(
                                     key = { it.metadata.id }
                                 ) { passwordItem ->
                                     val isSelected = selectedIds.contains(passwordItem.metadata.id)
+                                    val isReused = passwordItem.passwordFingerprint.isNotBlank() &&
+                                            state.items.count { it.passwordFingerprint == passwordItem.passwordFingerprint } > 1
 
                                     PasswordCard(
                                         item = passwordItem,
                                         isSelected = isSelected,
                                         isSelectionMode = isSelectionMode,
+                                        isReused = isReused,
                                         onClick = {
                                             if (isSelectionMode) {
                                                 viewModel.toggleSelection(passwordItem.metadata.id)
@@ -391,15 +439,33 @@ fun PasswordVaultScreen(
         }
     }
 
+    // Health Dashboard Modal Sheet
+    if (showHealthDashboard) {
+        val currentState = uiState as? PasswordVaultUiState.Success
+        if (currentState != null) {
+            PasswordHealthDashboardSheet(
+                report = currentState.healthReport,
+                onDismiss = { showHealthDashboard = false }
+            )
+        }
+    }
+
     // Detail Modal Dialog
     selectedDetailItem?.let { detailItem ->
+        val currentState = uiState as? PasswordVaultUiState.Success
+        val isReused = detailItem.passwordFingerprint.isNotBlank() &&
+                (currentState?.items?.count { it.passwordFingerprint == detailItem.passwordFingerprint } ?: 0) > 1
+
         PasswordDetailModal(
             item = detailItem,
             decryptedPassword = decryptedPassword,
             isRevealed = isPasswordRevealed,
+            decryptedHistory = decryptedHistory,
+            isReused = isReused,
             onRevealRequested = { viewModel.revealPassword() },
             onHideRequested = { viewModel.clearDecryptedPassword() },
-            onCopyAction = { label -> viewModel.logCopyAction(label) },
+            onLoadHistoryRequested = { viewModel.loadPasswordHistory(detailItem) },
+            onCopyWithAutoClear = { label, textToCopy -> viewModel.copyWithAutoClear(context, label, textToCopy) },
             onEditRequested = {
                 editingItem = detailItem
                 showEditorDialog = true
@@ -416,7 +482,7 @@ fun PasswordVaultScreen(
         PasswordEditorDialog(
             initialItem = editingItem,
             initialPlaintextPassword = decryptedPassword ?: "",
-            onSave = { title, username, email, password, websiteUrl, recoveryEmail, notes, tags, strength ->
+            onSave = { title, username, email, password, websiteUrl, recoveryEmail, notes, tags, strength, categoryName, collections, expiryIntervalDays, changeReason ->
                 viewModel.savePassword(
                     existingItemId = editingItem?.metadata?.id,
                     title = title,
@@ -427,7 +493,11 @@ fun PasswordVaultScreen(
                     recoveryEmail = recoveryEmail,
                     notes = notes,
                     tags = tags,
-                    strengthLabel = strength
+                    strengthLabel = strength,
+                    categoryName = categoryName,
+                    collections = collections,
+                    expiryIntervalDays = expiryIntervalDays,
+                    changeReason = changeReason
                 )
                 showEditorDialog = false
                 editingItem = null

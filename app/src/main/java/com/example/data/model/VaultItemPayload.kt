@@ -3,10 +3,20 @@ package com.example.data.model
 enum class DocumentType {
     PDF,
     DOCX,
+    DOC,
     XLSX,
-    ZIP,
-    APK,
+    XLS,
+    PPTX,
+    PPT,
     TXT,
+    CSV,
+    JSON,
+    XML,
+    HTML,
+    ZIP,
+    RAR,
+    SEVEN_ZIP,
+    APK,
     OTHER
 }
 
@@ -47,7 +57,9 @@ sealed interface VaultItemPayload {
         override val metadata: BaseVaultItem,
         val documentType: DocumentType = DocumentType.PDF,
         val pageCount: Int? = null,
-        val mimeType: String = "application/pdf"
+        val mimeType: String = "application/pdf",
+        val extension: String = "",
+        val documentCategory: String = "Other"
     ) : VaultItemPayload
 
     data class Password(
@@ -59,7 +71,12 @@ sealed interface VaultItemPayload {
         val recoveryEmail: String = "",
         val passwordStrength: String = "Medium",
         val strengthScorePlaceholder: Int = 0,
-        val iconUrlPlaceholder: String? = null
+        val iconUrlPlaceholder: String? = null,
+        val passwordFingerprint: String = "",
+        val categoryName: String = "Personal",
+        val collectionsJson: String = "[]",
+        val expiryIntervalDays: Long = 0L,
+        val historyJson: String = "[]"
     ) : VaultItemPayload
 
     data class Note(

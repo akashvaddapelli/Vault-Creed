@@ -2,6 +2,7 @@ package com.example.ui.vault.password
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -22,6 +23,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.VaultItemPayload
+import com.example.data.vault.password.ExpiryStatus
+import com.example.data.vault.password.PasswordExpiry
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -29,13 +32,12 @@ import java.util.Locale
 /**
  * Material 3 List Item Card for Password Vault.
  * Features:
- * - Avatar placeholder with deterministic background color derived from website name
- * - Website/App title and username
- * - Password strength indicator badge
+ * - Avatar placeholder with deterministic background color
+ * - Title, username, and category tag
+ * - Password strength & duplicate reuse warning badges
  * - Favorite star toggle button
  * - Selection mode checkbox overlay
- * - AES-256 hardware lock badge
- * - Never exposes plaintext passwords
+ * - AES-256 hardware lock badge & Expiry Status indicator
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -43,6 +45,7 @@ fun PasswordCard(
     item: VaultItemPayload.Password,
     isSelected: Boolean = false,
     isSelectionMode: Boolean = false,
+    isReused: Boolean = false,
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null,
     onFavoriteClick: (() -> Unit)? = null,
@@ -57,7 +60,6 @@ fun PasswordCard(
         item.metadata.title.trim().take(1).uppercase(Locale.getDefault()).ifEmpty { "P" }
     }
 
-    // Deterministic avatar color calculation based on title string hash
     val avatarBgColor = remember(item.metadata.title) {
         val colors = listOf(
             Color(0xFF1E88E5), Color(0xFF43A047), Color(0xFFE53935), Color(0xFF8E24AA),
@@ -76,6 +78,10 @@ fun PasswordCard(
             "very strong" -> Color(0xFF1B5E20) to "Very Strong"
             else -> Color(0xFF757575) to item.passwordStrength
         }
+    }
+
+    val expiryStatus = remember(item.metadata.modifiedAt, item.expiryIntervalDays) {
+        PasswordExpiry.calculateStatus(item.metadata.modifiedAt, item.expiryIntervalDays)
     }
 
     val isFavorite = item.metadata.isFavorite
@@ -104,7 +110,6 @@ fun PasswordCard(
                 .padding(16.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Checkbox overlay or Avatar Icon
             if (isSelectionMode) {
                 Checkbox(
                     checked = isSelected,
@@ -131,7 +136,6 @@ fun PasswordCard(
                 Spacer(modifier = Modifier.width(14.dp))
             }
 
-            // Main Info Column
             Column(modifier = Modifier.weight(1f)) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -149,35 +153,71 @@ fun PasswordCard(
 
                     Spacer(modifier = Modifier.width(8.dp))
 
-                    // Strength Badge
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = strengthColor.copy(alpha = 0.15f),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, strengthColor.copy(alpha = 0.4f))
-                    ) {
-                        Text(
-                            text = strengthLabel,
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 10.sp
-                            ),
-                            color = strengthColor,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                        )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (isReused) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = Color(0xFFFFEBEE),
+                                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE53935))
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Warning,
+                                        contentDescription = "Reused Password Warning",
+                                        tint = Color(0xFFE53935),
+                                        modifier = Modifier.size(10.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(2.dp))
+                                    Text(
+                                        text = "Reused",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold),
+                                        color = Color(0xFFE53935)
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.width(4.dp))
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = strengthColor.copy(alpha = 0.15f),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, strengthColor.copy(alpha = 0.4f))
+                        ) {
+                            Text(
+                                text = strengthLabel,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 10.sp
+                                ),
+                                color = strengthColor,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
+                        }
                     }
                 }
 
                 Spacer(modifier = Modifier.height(4.dp))
 
-                if (item.username.isNotBlank()) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Default.Person,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (item.categoryName.isNotBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f)
+                        ) {
+                            Text(
+                                text = item.categoryName,
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(6.dp))
+                    }
+
+                    if (item.username.isNotBlank()) {
                         Text(
                             text = item.username,
                             style = MaterialTheme.typography.bodyMedium,
@@ -185,16 +225,7 @@ fun PasswordCard(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                    }
-                } else if (item.email.isNotBlank()) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Default.Email,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
+                    } else if (item.email.isNotBlank()) {
                         Text(
                             text = item.email,
                             style = MaterialTheme.typography.bodyMedium,
@@ -203,14 +234,6 @@ fun PasswordCard(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                } else {
-                    Text(
-                        text = item.websiteUrl.ifEmpty { "Protected Credential" },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
                 }
 
                 Spacer(modifier = Modifier.height(6.dp))
@@ -220,11 +243,21 @@ fun PasswordCard(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text(
-                        text = "Modified $formattedDate",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.outline
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = "Modified $formattedDate",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.outline
+                        )
+                        if (expiryStatus == ExpiryStatus.EXPIRED) {
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "• Expired",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+                    }
 
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(

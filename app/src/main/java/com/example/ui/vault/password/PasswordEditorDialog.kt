@@ -19,7 +19,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -29,24 +28,23 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
 import com.example.data.model.VaultItemPayload
+import com.example.data.vault.password.ExpiryOption
+import com.example.data.vault.password.PasswordCategory
+import com.example.data.vault.password.PasswordCollection
 import com.example.data.vault.password.PasswordGenerator
 import com.example.data.vault.password.PasswordGeneratorOptions
 import com.example.data.vault.password.PasswordStrengthEvaluator
 import com.example.data.vault.password.PasswordStrengthLevel
-import java.util.Locale
+import com.example.data.vault.password.WebsiteUrlValidator
 
 /**
- * Premium Material 3 Password Editor & Generator Dialog.
+ * Material 3 Password Editor & Generator Dialog.
  * Features:
  * - Create new or update existing encrypted password credentials
- * - Form fields: Website/App Name, Username, Email, Password, Confirm Password, Website URL, Recovery Email, Notes, Tags
+ * - Form fields: Title, Username, Email, Password, Website URL, Recovery Email, Category, Collections, Expiry, Notes, Tags, Change Reason
+ * - Real-time Website URL validation
  * - Integrated Real-time Password Strength Evaluator with progress bar & feedback
- * - Expandable Cryptographically Secure Password Generator Panel with options:
- *   - Length slider (8 - 64)
- *   - Character pool toggles (Uppercase, Lowercase, Numbers, Symbols)
- *   - Exclude ambiguous characters toggle (l, 1, I, O, 0, o)
- *   - Pronounceable mode toggle
- * - Form input validations and secure password confirmation check
+ * - Cryptographically Secure Password Generator Panel
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -62,7 +60,11 @@ fun PasswordEditorDialog(
         recoveryEmail: String,
         notes: String,
         tags: List<String>,
-        strengthLabel: String
+        strengthLabel: String,
+        categoryName: String,
+        collections: List<String>,
+        expiryIntervalDays: Long,
+        changeReason: String
     ) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -78,6 +80,18 @@ fun PasswordEditorDialog(
         mutableStateOf(initialItem?.metadata?.tags?.joinToString(", ") { it.name } ?: "")
     }
 
+    var selectedCategory by remember { mutableStateOf(initialItem?.categoryName ?: "Personal") }
+    var selectedCollections by remember {
+        mutableStateOf(PasswordCollection.parseCollectionsJson(initialItem?.collectionsJson ?: "[]").toSet())
+    }
+    var selectedExpiry by remember {
+        mutableStateOf(ExpiryOption.fromDays(initialItem?.expiryIntervalDays ?: 0L))
+    }
+    var changeReason by remember { mutableStateOf("Password Update") }
+
+    var isCategoryDropdownExpanded by remember { mutableStateOf(false) }
+    var isExpiryDropdownExpanded by remember { mutableStateOf(false) }
+
     var isPasswordVisible by remember { mutableStateOf(false) }
     var isConfirmPasswordVisible by remember { mutableStateOf(false) }
     var isGeneratorExpanded by remember { mutableStateOf(false) }
@@ -91,7 +105,6 @@ fun PasswordEditorDialog(
     var genExcludeAmbiguous by remember { mutableStateOf(false) }
     var genPronounceable by remember { mutableStateOf(false) }
 
-    // Real-time strength evaluation
     val strengthResult = remember(password) {
         PasswordStrengthEvaluator.evaluate(password)
     }
@@ -146,6 +159,10 @@ fun PasswordEditorDialog(
                                         errorMessage = "Passwords do not match."
                                         return@Button
                                     }
+                                    if (websiteUrl.isNotBlank() && !WebsiteUrlValidator.isValid(websiteUrl)) {
+                                        errorMessage = "Invalid website URL format. Use http:// or https://"
+                                        return@Button
+                                    }
 
                                     val parsedTags = tagsInput.split(",")
                                         .map { it.trim() }
@@ -156,11 +173,15 @@ fun PasswordEditorDialog(
                                         username.trim(),
                                         email.trim(),
                                         password,
-                                        websiteUrl.trim(),
+                                        WebsiteUrlValidator.normalize(websiteUrl),
                                         recoveryEmail.trim(),
                                         notes.trim(),
                                         parsedTags,
-                                        strengthResult.level.label
+                                        strengthResult.level.label,
+                                        selectedCategory,
+                                        selectedCollections.toList(),
+                                        selectedExpiry.days,
+                                        changeReason.trim()
                                     )
                                 },
                                 shape = RoundedCornerShape(12.dp),
@@ -213,6 +234,41 @@ fun PasswordEditorDialog(
                             .fillMaxWidth()
                             .testTag("editor_title_input")
                     )
+
+                    // Category Dropdown
+                    ExposedDropdownMenuBox(
+                        expanded = isCategoryDropdownExpanded,
+                        onExpandedChange = { isCategoryDropdownExpanded = !isCategoryDropdownExpanded },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        OutlinedTextField(
+                            value = selectedCategory,
+                            onValueChange = {},
+                            readOnly = true,
+                            label = { Text("Category") },
+                            leadingIcon = { Icon(imageVector = Icons.Default.Category, contentDescription = null) },
+                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = isCategoryDropdownExpanded) },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .menuAnchor()
+                                .fillMaxWidth()
+                                .testTag("editor_category_input")
+                        )
+                        ExposedDropdownMenu(
+                            expanded = isCategoryDropdownExpanded,
+                            onDismissRequest = { isCategoryDropdownExpanded = false }
+                        ) {
+                            PasswordCategory.DEFAULTS.forEach { cat ->
+                                DropdownMenuItem(
+                                    text = { Text(cat) },
+                                    onClick = {
+                                        selectedCategory = cat
+                                        isCategoryDropdownExpanded = false
+                                    }
+                                )
+                            }
+                        }
+                    }
 
                     // Username Field
                     OutlinedTextField(
@@ -397,7 +453,6 @@ fun PasswordEditorDialog(
 
                                 Spacer(modifier = Modifier.height(10.dp))
 
-                                // Length Slider
                                 Text(
                                     text = "Length: ${genLength.toInt()} characters",
                                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
@@ -410,7 +465,6 @@ fun PasswordEditorDialog(
                                     modifier = Modifier.testTag("generator_length_slider")
                                 )
 
-                                // Checkboxes Options
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween
@@ -432,21 +486,6 @@ fun PasswordEditorDialog(
                                         Text("!@#$", style = MaterialTheme.typography.labelMedium)
                                     }
                                 }
-
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Checkbox(checked = genExcludeAmbiguous, onCheckedChange = { genExcludeAmbiguous = it })
-                                        Text("No Ambiguous (1, l, O, 0)", style = MaterialTheme.typography.labelSmall)
-                                    }
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Checkbox(checked = genPronounceable, onCheckedChange = { genPronounceable = it })
-                                        Text("Pronounceable", style = MaterialTheme.typography.labelSmall)
-                                    }
-                                }
                             }
                         }
                     }
@@ -454,7 +493,10 @@ fun PasswordEditorDialog(
                     // Website URL Field
                     OutlinedTextField(
                         value = websiteUrl,
-                        onValueChange = { websiteUrl = it },
+                        onValueChange = {
+                            websiteUrl = it
+                            errorMessage = null
+                        },
                         label = { Text("Website / App URL") },
                         placeholder = { Text("https://example.com") },
                         leadingIcon = { Icon(imageVector = Icons.Default.Link, contentDescription = null) },
@@ -464,6 +506,64 @@ fun PasswordEditorDialog(
                             .fillMaxWidth()
                             .testTag("editor_url_input")
                     )
+
+                    // Collections Selection (Chips)
+                    Column {
+                        Text(
+                            text = "Collections",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            PasswordCollection.DEFAULTS.forEach { col ->
+                                val isColSelected = selectedCollections.contains(col)
+                                FilterChip(
+                                    selected = isColSelected,
+                                    onClick = {
+                                        val updated = selectedCollections.toMutableSet()
+                                        if (isColSelected) updated.remove(col) else updated.add(col)
+                                        selectedCollections = updated
+                                    },
+                                    label = { Text(col, style = MaterialTheme.typography.labelSmall) }
+                                )
+                            }
+                        }
+                    }
+
+                    // Expiry Interval Dropdown
+                    ExposedDropdownMenuBox(
+                        expanded = isExpiryDropdownExpanded,
+                        onExpandedChange = { isExpiryDropdownExpanded = !isExpiryDropdownExpanded },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        OutlinedTextField(
+                            value = selectedExpiry.label,
+                            onValueChange = {},
+                            readOnly = true,
+                            label = { Text("Password Expiry Interval") },
+                            leadingIcon = { Icon(imageVector = Icons.Default.Timer, contentDescription = null) },
+                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = isExpiryDropdownExpanded) },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .menuAnchor()
+                                .fillMaxWidth()
+                                .testTag("editor_expiry_input")
+                        )
+                        ExposedDropdownMenu(
+                            expanded = isExpiryDropdownExpanded,
+                            onDismissRequest = { isExpiryDropdownExpanded = false }
+                        ) {
+                            ExpiryOption.values().forEach { opt ->
+                                DropdownMenuItem(
+                                    text = { Text(opt.label) },
+                                    onClick = {
+                                        selectedExpiry = opt
+                                        isExpiryDropdownExpanded = false
+                                    }
+                                )
+                            }
+                        }
+                    }
 
                     // Recovery Email Field
                     OutlinedTextField(
@@ -478,6 +578,19 @@ fun PasswordEditorDialog(
                             .fillMaxWidth()
                             .testTag("editor_recovery_email_input")
                     )
+
+                    if (initialItem != null) {
+                        OutlinedTextField(
+                            value = changeReason,
+                            onValueChange = { changeReason = it },
+                            label = { Text("Update Reason (Stored in History)") },
+                            placeholder = { Text("e.g. Scheduled password rotation") },
+                            leadingIcon = { Icon(imageVector = Icons.Default.History, contentDescription = null) },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
 
                     // Tags Input Field
                     OutlinedTextField(

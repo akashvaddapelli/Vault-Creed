@@ -56,6 +56,15 @@ class MetadataServiceImpl(
         }
     }
 
+    suspend fun getAllPayloads(): List<VaultItemPayload> {
+        return try {
+            val allEntities = vaultDao.getAllItemsSync()
+            allEntities.map { VaultEntityMapper.toPayloadDomain(it) }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
     override suspend fun updateMetadata(itemId: String, transform: (BaseVaultItem) -> BaseVaultItem): Result<Unit> {
         return try {
             val existing = vaultDao.getItemById(itemId) ?: return Result.failure(Exception("Item $itemId not found"))

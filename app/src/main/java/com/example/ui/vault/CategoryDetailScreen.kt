@@ -51,6 +51,18 @@ fun CategoryDetailScreen(
         return
     }
 
+    if (categoryType == VaultCategoryType.DOCUMENTS) {
+        val context = LocalContext.current
+        val documentVaultViewModel: com.example.ui.vault.document.DocumentVaultViewModel = viewModel(
+            factory = com.example.ui.vault.document.DocumentVaultViewModel.Factory(context.applicationContext)
+        )
+        com.example.ui.vault.document.DocumentVaultScreen(
+            viewModel = documentVaultViewModel,
+            onBackClicked = onBackClicked
+        )
+        return
+    }
+
     val categoryItem = remember(categoryType) {
         VaultCategoryItem.getAllCategories().firstOrNull { it.type == categoryType }
             ?: VaultCategoryItem.getAllCategories().first()
