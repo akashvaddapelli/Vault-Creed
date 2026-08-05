@@ -21,13 +21,28 @@ import com.example.ui.vault.VaultHomeScreen
 import com.example.ui.vault.VaultPinScreen
 import com.example.ui.vault.VaultPinViewModel
 
+import com.example.ui.search.UniversalSearchScreen
+import com.example.ui.search.UniversalSearchViewModel
+import com.example.ui.search.SearchFilters
+import com.example.ui.settings.SettingsScreen
+import com.example.ui.settings.SettingsViewModel
+import com.example.ui.health.StorageHealthDashboardScreen
+import com.example.ui.health.StorageHealthDashboardViewModel
+import com.example.ui.audit.AuditCenterScreen
+import com.example.ui.audit.AuditCenterViewModel
+import com.example.data.model.BaseVaultItem
+
 enum class AppScreen {
     ONBOARDING,
     DIAGNOSTIC,
     DASHBOARD,
     VAULT_PIN,
     VAULT_HOME,
-    VAULT_CATEGORY
+    VAULT_CATEGORY,
+    SEARCH,
+    SETTINGS,
+    STORAGE_HEALTH,
+    AUDIT_CENTER
 }
 
 class MainActivity : ComponentActivity() {
@@ -71,6 +86,22 @@ class MainActivity : ComponentActivity() {
                     factory = VaultPinViewModel.Factory(applicationContext)
                 )
 
+                val searchViewModel: UniversalSearchViewModel = viewModel(
+                    factory = UniversalSearchViewModel.Factory(applicationContext)
+                )
+
+                val settingsViewModel: SettingsViewModel = viewModel(
+                    factory = SettingsViewModel.Factory(applicationContext)
+                )
+
+                val healthViewModel: StorageHealthDashboardViewModel = viewModel(
+                    factory = StorageHealthDashboardViewModel.Factory(applicationContext)
+                )
+
+                val auditViewModel: AuditCenterViewModel = viewModel(
+                    factory = AuditCenterViewModel.Factory(applicationContext)
+                )
+
                 AnimatedContent(
                     targetState = currentScreen,
                     transitionSpec = {
@@ -105,6 +136,24 @@ class MainActivity : ComponentActivity() {
                                 onOpenVault = {
                                     vaultPinViewModel.resetPinState()
                                     currentScreen = AppScreen.VAULT_PIN
+                                },
+                                onOpenStorageHealth = {
+                                    healthViewModel.loadHealthAndStats()
+                                    currentScreen = AppScreen.STORAGE_HEALTH
+                                },
+                                onOpenFavoritesSearch = {
+                                    searchViewModel.setFilters(SearchFilters(isFavoriteOnly = true))
+                                    currentScreen = AppScreen.SEARCH
+                                },
+                                onOpenRecentsSearch = {
+                                    searchViewModel.setFilters(SearchFilters(isRecentlyViewedOnly = true))
+                                    currentScreen = AppScreen.SEARCH
+                                },
+                                onOpenSettings = {
+                                    currentScreen = AppScreen.SETTINGS
+                                },
+                                onOpenAuditCenter = {
+                                    currentScreen = AppScreen.AUDIT_CENTER
                                 }
                             )
                         }
@@ -137,6 +186,42 @@ class MainActivity : ComponentActivity() {
                                 categoryType = selectedVaultCategory,
                                 onBackClicked = {
                                     currentScreen = AppScreen.VAULT_HOME
+                                }
+                            )
+                        }
+                        AppScreen.SEARCH -> {
+                            UniversalSearchScreen(
+                                viewModel = searchViewModel,
+                                onBackClicked = {
+                                    currentScreen = AppScreen.DASHBOARD
+                                },
+                                onNavigateToItem = { item ->
+                                    selectedVaultCategory = item.category
+                                    currentScreen = AppScreen.VAULT_CATEGORY
+                                }
+                            )
+                        }
+                        AppScreen.SETTINGS -> {
+                            SettingsScreen(
+                                viewModel = settingsViewModel,
+                                onBackClicked = {
+                                    currentScreen = AppScreen.DASHBOARD
+                                }
+                            )
+                        }
+                        AppScreen.STORAGE_HEALTH -> {
+                            StorageHealthDashboardScreen(
+                                viewModel = healthViewModel,
+                                onBackClicked = {
+                                    currentScreen = AppScreen.DASHBOARD
+                                }
+                            )
+                        }
+                        AppScreen.AUDIT_CENTER -> {
+                            AuditCenterScreen(
+                                viewModel = auditViewModel,
+                                onBackClicked = {
+                                    currentScreen = AppScreen.DASHBOARD
                                 }
                             )
                         }

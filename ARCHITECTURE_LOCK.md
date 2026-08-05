@@ -70,3 +70,17 @@ The following system layers are officially locked and marked **FINAL**:
 - **Extension Only**: All upcoming feature modules (Gallery, Media, Documents, Passwords, Notes, Emails, Settings) must interface with the Storage Engine exclusively through the existing `StorageRepository`, `StorageService`, `MetadataService`, and specialized contracts.
 - **No Parallel Engines**: Do NOT build parallel storage or database layers.
 - **Backward Compatibility**: Preserve existing database schemas, entity structures, and encryption profiles.
+
+---
+
+## Vault Module Standard
+
+- **Unified Specification**: All current and future Vault modules (such as Secure Notes or Email Vault) must strictly comply with the standards set forth in **[VAULT_MODULE_GUIDELINES.md](VAULT_MODULE_GUIDELINES.md)**.
+- **Mandatory Requirements**: Every new module must implement standard structures including:
+  - Ephemeral zero-disk encryption flows utilizing `EncryptionService`
+  - Ephemeral raw memory zeroing (buffer erasure with `.fill(0)`)
+  - Integration with the centralized `MetadataService`, `StorageService`, and `TrashService`
+  - Comprehensive audit logging via `AuditLogService`
+  - Integration with `StorageStatisticsService` for centralized rolled-up metrics
+  - Multi-layered authentication requiring Vault PIN validation upon entry.
+

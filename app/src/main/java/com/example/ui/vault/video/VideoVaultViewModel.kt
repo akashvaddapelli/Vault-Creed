@@ -64,6 +64,13 @@ data class VideoImportProgress(
     val isFinished: Boolean = false
 )
 
+data class VideoFilterState(
+    val query: String,
+    val sort: VideoSortOption,
+    val filter: VideoFilterOption,
+    val collection: String?
+)
+
 /**
  * ViewModel managing state, filters, sorting, SAF import pipelines,
  * multi-selection bulk operations, statistics, and secure player session lifecycle for Video Vault.
@@ -135,23 +142,32 @@ class VideoVaultViewModel(
         }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
-    // Combined Filtered & Sorted Videos
-    val filteredVideos: StateFlow<List<VaultItemPayload.Video>> = combine(
-        _tabMode,
-        activeVideos,
-        trashedVideos,
+    private val filterState: Flow<VideoFilterState> = combine(
         _searchQuery,
         _sortOption,
         _filterOption,
         _selectedCollectionFilter
-    ) { tab, activeList, trashedList, query, sort, filter, collection ->
-        val baseList = if (tab == VideoTabMode.ACTIVE_VAULT) activeList else trashedList
+    ) { query, sort, filter, collection ->
+        VideoFilterState(query, sort, filter, collection)
+    }
+
+    // Combined Filtered & Sorted Videos
+    val filteredVideos: StateFlow<List<VaultItemPayload.Video>> = combine(
+        _tabMode,
+        _allVideos,
+        filterState
+    ) { tab, allList, fState ->
+        val baseList = if (tab == VideoTabMode.ACTIVE_VAULT) {
+            allList.filter { it.metadata.status == VaultItemStatus.ACTIVE }
+        } else {
+            allList.filter { it.metadata.status == VaultItemStatus.TRASHED }
+        }
 
         // 1. Metadata-Only Search
-        var result = if (query.isBlank()) {
+        var result = if (fState.query.isBlank()) {
             baseList
         } else {
-            val q = query.lowercase().trim()
+            val q = fState.query.lowercase().trim()
             baseList.filter { video ->
                 video.metadata.displayName.lowercase().contains(q) ||
                         video.codecPlaceholder.lowercase().contains(q) ||
@@ -162,12 +178,12 @@ class VideoVaultViewModel(
         }
 
         // 2. Collection Filter
-        if (!collection.isNull_or_empty_clean(collection)) {
-            result = result.filter { it.metadata.notes?.equals(collection, ignoreCase = true) == true }
+        if (!fState.collection.isNullOrBlank()) {
+            result = result.filter { it.metadata.notes?.equals(fState.collection, ignoreCase = true) == true }
         }
 
         // 3. Category/Type Filter
-        result = when (filter) {
+        result = when (fState.filter) {
             VideoFilterOption.ALL -> result
             VideoFilterOption.FAVORITES -> result.filter { it.metadata.isFavorite }
             VideoFilterOption.PINNED -> result.filter { it.metadata.isPinned }
@@ -180,7 +196,7 @@ class VideoVaultViewModel(
         }
 
         // 4. Sorting
-        result = when (sort) {
+        result = when (fState.sort) {
             VideoSortOption.NEWEST -> result.sortedByDescending { it.metadata.createdAt }
             VideoSortOption.OLDEST -> result.sortedBy { it.metadata.createdAt }
             VideoSortOption.DURATION_DESC -> result.sortedByDescending { it.durationMs }
@@ -255,7 +271,6 @@ class VideoVaultViewModel(
             if (metadataService is MetadataServiceImpl) {
                 val allPayloads = metadataService.getAllPayloads()
                 val videos = allPayloads.filterIsInstance<VaultItemPayload.Video>()
-                    .filter { it.metadata.status != VaultItemStatus.PERMANENTLY_DELETED }
                 _allVideos.value = videos
             }
         }

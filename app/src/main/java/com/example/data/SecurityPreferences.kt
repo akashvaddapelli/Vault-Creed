@@ -71,6 +71,34 @@ class SecurityPreferences(context: Context) {
         return decrypted.split(",")
     }
 
+    var autoLockTimeoutSeconds: Int
+        get() = prefs.getInt(KEY_AUTO_LOCK_TIMEOUT, 60)
+        set(value) = prefs.edit().putInt(KEY_AUTO_LOCK_TIMEOUT, value).apply()
+
+    var sessionTimeoutSeconds: Int
+        get() = prefs.getInt(KEY_SESSION_TIMEOUT, 300)
+        set(value) = prefs.edit().putInt(KEY_SESSION_TIMEOUT, value).apply()
+
+    var clipboardClearTimeoutSeconds: Int
+        get() = prefs.getInt(KEY_CLIPBOARD_CLEAR_TIMEOUT, 30)
+        set(value) = prefs.edit().putInt(KEY_CLIPBOARD_CLEAR_TIMEOUT, value).apply()
+
+    var appTheme: String
+        get() = prefs.getString(KEY_APP_THEME, "SYSTEM") ?: "SYSTEM"
+        set(value) = prefs.edit().putString(KEY_APP_THEME, value).apply()
+
+    var gridSize: Int
+        get() = prefs.getInt(KEY_GRID_SIZE, 2)
+        set(value) = prefs.edit().putInt(KEY_GRID_SIZE, value).apply()
+
+    var requirePinForSensitive: Boolean
+        get() = prefs.getBoolean(KEY_REQUIRE_PIN_FOR_SENSITIVE, true)
+        set(value) = prefs.edit().putBoolean(KEY_REQUIRE_PIN_FOR_SENSITIVE, value).apply()
+
+    var recentSearchesJson: String
+        get() = prefs.getString(KEY_RECENT_SEARCHES_JSON, "[]") ?: "[]"
+        set(value) = prefs.edit().putString(KEY_RECENT_SEARCHES_JSON, value).apply()
+
     /**
      * Resets all onboarding state to allow re-testing or re-configuring setup.
      */
@@ -88,6 +116,13 @@ class SecurityPreferences(context: Context) {
         private const val KEY_TOTP_VERIFIED = "totp_verified"
         private const val KEY_RECOVERY_CODES_ENC = "recovery_codes_enc"
         private const val KEY_LAST_FAILED_ATTEMPT = "last_failed_attempt"
+        private const val KEY_AUTO_LOCK_TIMEOUT = "auto_lock_timeout"
+        private const val KEY_SESSION_TIMEOUT = "session_timeout"
+        private const val KEY_CLIPBOARD_CLEAR_TIMEOUT = "clipboard_clear_timeout"
+        private const val KEY_APP_THEME = "app_theme"
+        private const val KEY_GRID_SIZE = "grid_size"
+        private const val KEY_REQUIRE_PIN_FOR_SENSITIVE = "require_pin_for_sensitive"
+        private const val KEY_RECENT_SEARCHES_JSON = "recent_searches_json"
         const val LOCKOUT_DURATION_MS = 30_000L
     }
 }

@@ -122,6 +122,10 @@ The application manages data across three strict security tiers:
 6. **Defect-Only Refactoring**: Refactoring is permitted strictly when fixing verified bugs or critical security issues.
 7. **Full Backward Compatibility**: All changes must preserve backward compatibility with existing Room DB schemas and Keystore parameters.
 8. **Clean Architecture & SOLID**: Maintain Clean Architecture package isolation and SOLID contract implementations across all feature development.
+9. **Vault Module Guidelines**: Every current and future Vault module must adhere strictly to **[VAULT_MODULE_GUIDELINES.md](VAULT_MODULE_GUIDELINES.md)**.
+10. **Existing Implementation Freeze**: All completed modules (Image, Password, Document, Video Vaults) are officially frozen.
+11. **Strict Reusability Mandate**: Future work must extend, never duplicate. All features must reuse the existing core storage engine (`StorageRepository`, `StorageService`), `EncryptionService`, `MetadataService`, `AuditLogService`, `TrashService`, `ExportService`, and shared collections/labels systems.
+
 
 
 

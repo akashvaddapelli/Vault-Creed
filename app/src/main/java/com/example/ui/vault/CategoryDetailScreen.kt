@@ -39,6 +39,30 @@ fun CategoryDetailScreen(
         return
     }
 
+    if (categoryType == VaultCategoryType.NOTES) {
+        val context = LocalContext.current
+        val notesVaultViewModel: com.example.ui.vault.note.NotesVaultViewModel = viewModel(
+            factory = com.example.ui.vault.note.NotesVaultViewModel.Factory(context.applicationContext)
+        )
+        com.example.ui.vault.note.NotesVaultScreen(
+            viewModel = notesVaultViewModel,
+            onBackClicked = onBackClicked
+        )
+        return
+    }
+
+    if (categoryType == VaultCategoryType.EMAILS) {
+        val context = LocalContext.current
+        val emailVaultViewModel: com.example.ui.vault.email.EmailVaultViewModel = viewModel(
+            factory = com.example.ui.vault.email.EmailVaultViewModel.Factory(context.applicationContext)
+        )
+        com.example.ui.vault.email.EmailVaultScreen(
+            viewModel = emailVaultViewModel,
+            onBackClicked = onBackClicked
+        )
+        return
+    }
+
     if (categoryType == VaultCategoryType.PASSWORDS) {
         val context = LocalContext.current
         val passwordVaultViewModel: com.example.ui.vault.password.PasswordVaultViewModel = viewModel(

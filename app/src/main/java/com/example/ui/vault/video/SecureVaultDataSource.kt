@@ -61,7 +61,7 @@ class SecureVaultDataSource(
         }
 
         readPosition = dataSpec.position
-        bytesRemaining = if (dataSpec.length != C.LENGTH_UNSET) {
+        bytesRemaining = if (dataSpec.length != C.LENGTH_UNSET.toLong()) {
             dataSpec.length.coerceAtMost(totalLength - readPosition)
         } else {
             totalLength - readPosition

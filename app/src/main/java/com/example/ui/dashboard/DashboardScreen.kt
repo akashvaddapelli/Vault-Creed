@@ -31,7 +31,12 @@ data class DashboardItem(
 @Composable
 fun DashboardScreen(
     onLockClicked: () -> Unit,
-    onOpenVault: () -> Unit = {}
+    onOpenVault: () -> Unit = {},
+    onOpenStorageHealth: () -> Unit = {},
+    onOpenFavoritesSearch: () -> Unit = {},
+    onOpenRecentsSearch: () -> Unit = {},
+    onOpenSettings: () -> Unit = {},
+    onOpenAuditCenter: () -> Unit = {}
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
@@ -42,7 +47,8 @@ fun DashboardScreen(
             DashboardItem("Storage Used", "1.2 GB / 32 GB available", Icons.Default.PieChart, "dashboard_storage_card"),
             DashboardItem("Favorites", "0 starred items", Icons.Default.Star, "dashboard_favorites_card"),
             DashboardItem("Recent Files", "0 items accessed recently", Icons.Default.Schedule, "dashboard_recents_card"),
-            DashboardItem("Settings", "App preferences & security", Icons.Default.Settings, "dashboard_settings_card")
+            DashboardItem("Settings", "App preferences & security", Icons.Default.Settings, "dashboard_settings_card"),
+            DashboardItem("Audit Logs", "Examine security event logs", Icons.Default.Shield, "dashboard_audit_card")
         )
     }
 
@@ -157,10 +163,13 @@ fun DashboardScreen(
                 items(dashboardItems) { item ->
                     ElevatedCard(
                         onClick = {
-                            if (item.title == "Vault") {
-                                onOpenVault()
-                            } else {
-                                placeholderNotice = "${item.title} module is in temporary placeholder mode."
+                            when (item.title) {
+                                "Vault" -> onOpenVault()
+                                "Storage Used" -> onOpenStorageHealth()
+                                "Favorites" -> onOpenFavoritesSearch()
+                                "Recent Files" -> onOpenRecentsSearch()
+                                "Settings" -> onOpenSettings()
+                                "Audit Logs" -> onOpenAuditCenter()
                             }
                         },
                         modifier = Modifier

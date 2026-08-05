@@ -1,0 +1,514 @@
+package com.example.ui.settings
+
+import android.widget.Toast
+import androidx.compose.animation.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.domain.PinValidator
+import java.io.File
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SettingsScreen(
+    viewModel: SettingsViewModel,
+    onBackClicked: () -> Unit
+) {
+    val context = LocalContext.current
+    val scrollState = rememberScrollState()
+
+    val autoLock by viewModel.autoLockTimeout.collectAsState()
+    val sessionTimeout by viewModel.sessionTimeout.collectAsState()
+    val clipboardClear by viewModel.clipboardClearTimeout.collectAsState()
+    val appTheme by viewModel.appTheme.collectAsState()
+    val gridSize by viewModel.gridSize.collectAsState()
+    val requirePinSensitive by viewModel.requirePinForSensitive.collectAsState()
+
+    val isBackupActive by viewModel.isBackupInProgress.collectAsState()
+    val isRestoreActive by viewModel.isRestoreInProgress.collectAsState()
+
+    // Dialog state controllers
+    var showPinChangeDialog by remember { mutableStateOf(false) }
+    var showBackupDialog by remember { mutableStateOf(false) }
+    var showRestoreDialog by remember { mutableStateOf(false) }
+
+    Scaffold(
+        topBar = {
+            CenterAlignedTopAppBar(
+                title = { Text("Settings & Privacy", fontWeight = FontWeight.Bold) },
+                navigationIcon = {
+                    IconButton(onClick = onBackClicked) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    }
+                }
+            )
+        }
+    ) { paddingValues ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(paddingValues)
+                .verticalScroll(scrollState)
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            // Section 1: Security & Autolock
+            SettingsSectionHeader(title = "Security Settings", icon = Icons.Default.Security)
+            
+            SettingsSwitchRow(
+                title = "Require PIN for Sensitive Actions",
+                subtitle = "Re-validate PIN when viewing or exporting documents.",
+                checked = requirePinSensitive,
+                onCheckedChange = { viewModel.saveRequirePinForSensitive(it) },
+                testTag = "settings_switch_sensitive_pin"
+            )
+
+            SettingsDropdownRow(
+                title = "Auto-Lock Timeout",
+                subtitle = "Automatically lock app when sent to the background.",
+                currentValueName = formatTimeoutSeconds(autoLock),
+                options = listOf(15, 30, 60, 120, 300),
+                optionName = { formatTimeoutSeconds(it) },
+                onOptionSelected = { viewModel.saveAutoLockTimeout(it) }
+            )
+
+            SettingsDropdownRow(
+                title = "Decrypted Session Timeout",
+                subtitle = "Release in-memory credentials and notes.",
+                currentValueName = formatTimeoutSeconds(sessionTimeout),
+                options = listOf(60, 300, 900, 1800, 3600),
+                optionName = { formatTimeoutSeconds(it) },
+                onOptionSelected = { viewModel.saveSessionTimeout(it) }
+            )
+
+            SettingsDropdownRow(
+                title = "Clipboard Auto-Clear",
+                subtitle = "Erase copied passwords or tokens automatically.",
+                currentValueName = formatTimeoutSeconds(clipboardClear),
+                options = listOf(10, 30, 60, 120),
+                optionName = { formatTimeoutSeconds(it) },
+                onOptionSelected = { viewModel.saveClipboardClearTimeout(it) }
+            )
+
+            SettingsActionRow(
+                title = "Change Vault PIN",
+                subtitle = "Update your local master authorization code.",
+                actionLabel = "Modify",
+                onClick = { showPinChangeDialog = true },
+                testTag = "settings_action_change_pin"
+            )
+
+            Divider()
+
+            // Section 2: Appearance
+            SettingsSectionHeader(title = "Appearance Settings", icon = Icons.Default.Palette)
+
+            SettingsDropdownRow(
+                title = "Application Theme",
+                subtitle = "Visual palette profile for home and dashboard.",
+                currentValueName = appTheme.lowercase().capitalize(),
+                options = listOf("SYSTEM", "LIGHT", "DARK"),
+                optionName = { it.lowercase().capitalize() },
+                onOptionSelected = { viewModel.saveAppTheme(it) }
+            )
+
+            SettingsDropdownRow(
+                title = "Vault Grid Size",
+                subtitle = "Change how many columns are shown in vaults.",
+                currentValueName = "$gridSize Columns",
+                options = listOf(1, 2, 3, 4),
+                optionName = { "$it Col" },
+                onOptionSelected = { viewModel.saveGridSize(it) }
+            )
+
+            Divider()
+
+            // Section 3: Storage & Cleaners
+            SettingsSectionHeader(title = "Storage Management", icon = Icons.Default.Storage)
+
+            SettingsActionRow(
+                title = "Purge Decryption Caches",
+                subtitle = "Delete temporary image, pdf, and export file caches.",
+                actionLabel = "Purge",
+                onClick = {
+                    val res = viewModel.clearCaches()
+                    if (res.isSuccess) {
+                        Toast.makeText(context, "Caches successfully cleared", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            )
+
+            SettingsActionRow(
+                title = "Safely Clear Clipboard",
+                subtitle = "Manually zero-out the system clipboard content.",
+                actionLabel = "Clear",
+                onClick = {
+                    val res = viewModel.clearClipboard(context)
+                    if (res.isSuccess) {
+                        Toast.makeText(context, "Clipboard cleared safely", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            )
+
+            Divider()
+
+            // Section 4: Backup & Recovery (Parts 8 & 9)
+            SettingsSectionHeader(title = "Backup & Recovery", icon = Icons.Default.Backup)
+
+            if (isBackupActive || isRestoreActive) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    CircularProgressIndicator(modifier = Modifier.size(24.dp))
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Text("Processing secure storage operation...")
+                }
+            } else {
+                SettingsActionRow(
+                    title = "Export Secure Backup",
+                    subtitle = "Saves password-protected encrypted zip of entire vault.",
+                    actionLabel = "Backup",
+                    onClick = { showBackupDialog = true },
+                    testTag = "settings_export_backup_btn"
+                )
+
+                SettingsActionRow(
+                    title = "Import & Restore Backup",
+                    subtitle = "Restore database and payloads from a previous zip backup.",
+                    actionLabel = "Restore",
+                    onClick = { showRestoreDialog = true },
+                    testTag = "settings_import_restore_btn"
+                )
+            }
+        }
+    }
+
+    // PIN Change Dialog
+    if (showPinChangeDialog) {
+        var oldPin by remember { mutableStateOf("") }
+        var newPin by remember { mutableStateOf("") }
+        var confirmPin by remember { mutableStateOf("") }
+        var pinError by remember { mutableStateOf<String?>(null) }
+
+        AlertDialog(
+            onDismissRequest = { showPinChangeDialog = false },
+            title = { Text("Change Vault PIN", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Enter old and new PIN details below.", style = MaterialTheme.typography.bodySmall)
+                    
+                    OutlinedTextField(
+                        value = oldPin,
+                        onValueChange = { oldPin = it },
+                        label = { Text("Old Vault PIN") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = newPin,
+                        onValueChange = { newPin = it },
+                        label = { Text("New PIN (6-12 digits)") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        isError = pinError != null
+                    )
+                    OutlinedTextField(
+                        value = confirmPin,
+                        onValueChange = { confirmPin = it },
+                        label = { Text("Confirm New PIN") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true
+                    )
+
+                    pinError?.let {
+                        Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val valErr = PinValidator.getPinError(newPin)
+                        val confErr = PinValidator.getConfirmPinError(newPin, confirmPin)
+                        if (valErr != null) {
+                            pinError = valErr
+                        } else if (confErr != null) {
+                            pinError = confErr
+                        } else {
+                            val res = viewModel.changePin(oldPin, newPin)
+                            if (res.isSuccess) {
+                                Toast.makeText(context, "PIN successfully updated", Toast.LENGTH_SHORT).show()
+                                showPinChangeDialog = false
+                            } else {
+                                pinError = res.exceptionOrNull()?.message ?: "Update failed."
+                            }
+                        }
+                    }
+                ) {
+                    Text("Save PIN")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showPinChangeDialog = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    // Export Backup Dialog
+    if (showBackupDialog) {
+        var backupPassword by remember { mutableStateOf("") }
+
+        AlertDialog(
+            onDismissRequest = { showBackupDialog = false },
+            title = { Text("Export Secure Backup", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Set an optional backup password. This password derives a highly secure key using PBKDF2 to encrypt your backups.", style = MaterialTheme.typography.bodySmall)
+                    OutlinedTextField(
+                        value = backupPassword,
+                        onValueChange = { backupPassword = it },
+                        label = { Text("Optional Backup Password") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val backupDir = File(context.getExternalFilesDir(null), "backups")
+                        val backupFile = File(backupDir, "secure_vault_backup_${System.currentTimeMillis()}.zip")
+                        viewModel.exportBackup(backupPassword, backupFile) { result ->
+                            if (result.isSuccess) {
+                                Toast.makeText(context, "Backup saved to: ${backupFile.name}", Toast.LENGTH_LONG).show()
+                                showBackupDialog = false
+                            } else {
+                                Toast.makeText(context, "Backup failed: ${result.exceptionOrNull()?.message}", Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    }
+                ) {
+                    Text("Generate Backup")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showBackupDialog = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    // Import Restore Dialog
+    if (showRestoreDialog) {
+        var restorePassword by remember { mutableStateOf("") }
+        var selectedFileName by remember { mutableStateOf<String?>(null) }
+        var backupFilesList by remember { mutableStateOf(emptyList<File>()) }
+
+        LaunchedEffect(Unit) {
+            val backupDir = File(context.getExternalFilesDir(null), "backups")
+            if (backupDir.exists()) {
+                backupFilesList = backupDir.listFiles()?.toList()?.filter { it.extension == "zip" } ?: emptyList()
+            }
+        }
+
+        AlertDialog(
+            onDismissRequest = { showRestoreDialog = false },
+            title = { Text("Import & Restore Vault", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Select a backup archive and type the decryption password to restore. WARNING: This replaces all current vault data.", style = MaterialTheme.typography.bodySmall)
+                    
+                    if (backupFilesList.isEmpty()) {
+                        Text("No backup files found in external files directory backups/.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall)
+                    } else {
+                        var showFilesDropdown by remember { mutableStateOf(false) }
+                        Box {
+                            OutlinedButton(onClick = { showFilesDropdown = true }) {
+                                Text(selectedFileName ?: "Choose Backup File")
+                                Icon(Icons.Default.ArrowDropDown, contentDescription = null)
+                            }
+                            DropdownMenu(expanded = showFilesDropdown, onDismissRequest = { showFilesDropdown = false }) {
+                                backupFilesList.forEach { file ->
+                                    DropdownMenuItem(
+                                        text = { Text(file.name) },
+                                        onClick = {
+                                            selectedFileName = file.name
+                                            showFilesDropdown = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = restorePassword,
+                        onValueChange = { restorePassword = it },
+                        label = { Text("Decryption Password") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = selectedFileName != null,
+                    onClick = {
+                        val backupDir = File(context.getExternalFilesDir(null), "backups")
+                        val fileToRestore = File(backupDir, selectedFileName!!)
+                        viewModel.importBackup(restorePassword, fileToRestore) { result ->
+                            if (result.isSuccess) {
+                                Toast.makeText(context, "Restore completed successfully! Restarting vault.", Toast.LENGTH_LONG).show()
+                                showRestoreDialog = false
+                                onBackClicked()
+                            } else {
+                                Toast.makeText(context, "Restore failed: ${result.exceptionOrNull()?.message}", Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    }
+                ) {
+                    Text("Restore Now")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRestoreDialog = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+}
+
+@Composable
+fun SettingsSectionHeader(title: String, icon: androidx.compose.ui.graphics.vector.ImageVector) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
+    ) {
+        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+        Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+    }
+}
+
+@Composable
+fun SettingsSwitchRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    testTag: String = ""
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyLarge)
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            modifier = Modifier.testTag(testTag)
+        )
+    }
+}
+
+@Composable
+fun <T> SettingsDropdownRow(
+    title: String,
+    subtitle: String,
+    currentValueName: String,
+    options: List<T>,
+    optionName: (T) -> String,
+    onOptionSelected: (T) -> Unit
+) {
+    var expanded by remember { mutableStateOf(false) }
+
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyLarge)
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Box {
+            TextButton(onClick = { expanded = true }) {
+                Text(currentValueName)
+                Icon(Icons.Default.ArrowDropDown, contentDescription = null)
+            }
+            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                options.forEach { option ->
+                    DropdownMenuItem(
+                        text = { Text(optionName(option)) },
+                        onClick = {
+                            onOptionSelected(option)
+                            expanded = false
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun SettingsActionRow(
+    title: String,
+    subtitle: String,
+    actionLabel: String,
+    onClick: () -> Unit,
+    testTag: String = ""
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyLarge)
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Button(
+            onClick = onClick,
+            modifier = Modifier.testTag(testTag),
+            shape = RoundedCornerShape(12.dp)
+        ) {
+            Text(actionLabel)
+        }
+    }
+}
+
+fun formatTimeoutSeconds(seconds: Int): String {
+    return when {
+        seconds < 60 -> "$seconds Sec"
+        seconds < 3600 -> "${seconds / 60} Min"
+        else -> "${seconds / 3600} Hour"
+    }
+}
