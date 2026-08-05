@@ -54,8 +54,10 @@ sealed interface VaultItemPayload {
         override val metadata: BaseVaultItem,
         val websiteUrl: String = "",
         val username: String = "",
+        val email: String = "",
         val encryptedPasswordRef: String = "",
         val recoveryEmail: String = "",
+        val passwordStrength: String = "Medium",
         val strengthScorePlaceholder: Int = 0,
         val iconUrlPlaceholder: String? = null
     ) : VaultItemPayload

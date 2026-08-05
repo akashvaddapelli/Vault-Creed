@@ -1,0 +1,542 @@
+package com.example.ui.vault.password
+
+import androidx.compose.animation.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.IosShare
+import androidx.compose.material.icons.outlined.Restore
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.data.model.VaultItemPayload
+
+/**
+ * Main Screen for Password Vault Management.
+ * Features:
+ * - Search & Filter bar for credentials metadata
+ * - Sort options (Newest, Oldest, A-Z, Z-A, Favorites, Recently Modified)
+ * - Tabs for Active Vault vs Secure Trash
+ * - Multi-selection bulk operations (Move to trash, Restore, Permanent delete, Secure export)
+ * - Weak Password Security Alert Banner
+ * - Integration with PasswordDetailModal & PasswordEditorDialog
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun PasswordVaultScreen(
+    viewModel: PasswordVaultViewModel,
+    onBackClicked: () -> Unit
+) {
+    val uiState by viewModel.uiState.collectAsState()
+    val tabMode by viewModel.tabMode.collectAsState()
+    val searchQuery by viewModel.searchQuery.collectAsState()
+    val selectedSort by viewModel.selectedSort.collectAsState()
+    val selectedFilter by viewModel.selectedFilter.collectAsState()
+    val selectedIds by viewModel.selectedItemIds.collectAsState()
+    val isSelectionMode by viewModel.isSelectionMode.collectAsState()
+
+    val selectedDetailItem by viewModel.selectedDetailItem.collectAsState()
+    val decryptedPassword by viewModel.decryptedPassword.collectAsState()
+    val isPasswordRevealed by viewModel.isPasswordRevealed.collectAsState()
+    val userNotice by viewModel.userNotice.collectAsState()
+
+    var isSearchExpanded by remember { mutableStateOf(false) }
+    var isSortMenuExpanded by remember { mutableStateOf(false) }
+    var showEditorDialog by remember { mutableStateOf(false) }
+    var editingItem by remember { mutableStateOf<VaultItemPayload.Password?>(null) }
+
+    // Confirmation dialog state
+    var confirmDialogAction by remember { mutableStateOf<String?>(null) }
+
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    LaunchedEffect(userNotice) {
+        userNotice?.let {
+            snackbarHostState.showSnackbar(it)
+            viewModel.clearNotice()
+        }
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = {
+                    if (isSearchExpanded) {
+                        OutlinedTextField(
+                            value = searchQuery,
+                            onValueChange = { viewModel.setSearchQuery(it) },
+                            placeholder = { Text("Search credentials...") },
+                            singleLine = true,
+                            trailingIcon = {
+                                IconButton(onClick = {
+                                    viewModel.setSearchQuery("")
+                                    isSearchExpanded = false
+                                }) {
+                                    Icon(imageVector = Icons.Default.Clear, contentDescription = "Close search")
+                                }
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 4.dp)
+                                .testTag("password_search_input")
+                        )
+                    } else if (isSelectionMode) {
+                        Text(
+                            text = "${selectedIds.size} Selected",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                        )
+                    } else {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Default.VpnKey,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(24.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Password Vault",
+                                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
+                            )
+                        }
+                    }
+                },
+                navigationIcon = {
+                    IconButton(
+                        onClick = {
+                            if (isSelectionMode) {
+                                viewModel.clearSelection()
+                            } else {
+                                onBackClicked()
+                            }
+                        },
+                        modifier = Modifier.testTag("password_vault_back_button")
+                    ) {
+                        Icon(
+                            imageVector = if (isSelectionMode) Icons.Default.Close else Icons.Default.ArrowBack,
+                            contentDescription = "Back"
+                        )
+                    }
+                },
+                actions = {
+                    if (!isSearchExpanded && !isSelectionMode) {
+                        IconButton(
+                            onClick = { isSearchExpanded = true },
+                            modifier = Modifier.testTag("password_vault_search_button")
+                        ) {
+                            Icon(imageVector = Icons.Default.Search, contentDescription = "Search")
+                        }
+
+                        Box {
+                            IconButton(
+                                onClick = { isSortMenuExpanded = true },
+                                modifier = Modifier.testTag("password_vault_sort_button")
+                            ) {
+                                Icon(imageVector = Icons.Default.Sort, contentDescription = "Sort")
+                            }
+
+                            DropdownMenu(
+                                expanded = isSortMenuExpanded,
+                                onDismissRequest = { isSortMenuExpanded = false }
+                            ) {
+                                PasswordSortOption.values().forEach { option ->
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = option.label,
+                                                fontWeight = if (selectedSort == option) FontWeight.Bold else FontWeight.Normal
+                                            )
+                                        },
+                                        onClick = {
+                                            viewModel.setSortOption(option)
+                                            isSortMenuExpanded = false
+                                        },
+                                        leadingIcon = {
+                                            if (selectedSort == option) {
+                                                Icon(imageVector = Icons.Default.Check, contentDescription = null)
+                                            }
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            )
+        },
+        floatingActionButton = {
+            if (tabMode == PasswordTabMode.ACTIVE_VAULT && !isSelectionMode) {
+                FloatingActionButton(
+                    onClick = {
+                        editingItem = null
+                        showEditorDialog = true
+                    },
+                    modifier = Modifier.testTag("add_password_fab"),
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary
+                ) {
+                    Icon(imageVector = Icons.Default.Add, contentDescription = "Add Password Credential")
+                }
+            }
+        },
+        bottomBar = {
+            if (isSelectionMode) {
+                Surface(
+                    tonalElevation = 8.dp,
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        horizontalArrangement = Arrangement.SpaceAround,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (tabMode == PasswordTabMode.ACTIVE_VAULT) {
+                            OutlinedButton(
+                                onClick = { confirmDialogAction = "MOVE_TO_TRASH" },
+                                modifier = Modifier.testTag("bulk_trash_button")
+                            ) {
+                                Icon(imageVector = Icons.Outlined.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Trash (${selectedIds.size})")
+                            }
+
+                            Button(
+                                onClick = {
+                                    val currentState = uiState as? PasswordVaultUiState.Success
+                                    currentState?.let { state ->
+                                        val selectedList = state.items.filter { selectedIds.contains(it.metadata.id) }
+                                        viewModel.exportSelected(selectedList)
+                                    }
+                                },
+                                modifier = Modifier.testTag("bulk_export_button")
+                            ) {
+                                Icon(imageVector = Icons.Outlined.IosShare, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Export")
+                            }
+                        } else {
+                            Button(
+                                onClick = { confirmDialogAction = "RESTORE" },
+                                modifier = Modifier.testTag("bulk_restore_button")
+                            ) {
+                                Icon(imageVector = Icons.Outlined.Restore, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Restore (${selectedIds.size})")
+                            }
+
+                            Button(
+                                onClick = { confirmDialogAction = "PERMANENT_DELETE" },
+                                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                                modifier = Modifier.testTag("bulk_delete_button")
+                            ) {
+                                Icon(imageVector = Icons.Default.DeleteForever, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Delete")
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) }
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+        ) {
+            // Tab Header (Active Vault vs Secure Trash)
+            TabRow(
+                selectedTabIndex = tabMode.ordinal,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                PasswordTabMode.values().forEach { mode ->
+                    Tab(
+                        selected = tabMode == mode,
+                        onClick = { viewModel.setTabMode(mode) },
+                        text = {
+                            Text(
+                                text = mode.label,
+                                fontWeight = if (tabMode == mode) FontWeight.Bold else FontWeight.Normal
+                            )
+                        },
+                        modifier = Modifier.testTag("password_tab_${mode.name}")
+                    )
+                }
+            }
+
+            // Filter Chips Bar
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                val filters = listOf(
+                    PasswordFilterOption.ALL,
+                    PasswordFilterOption.FAVORITES,
+                    PasswordFilterOption.WEAK_PASSWORDS,
+                    PasswordFilterOption.STRONG_PASSWORDS
+                )
+
+                filters.forEach { filter ->
+                    FilterChip(
+                        selected = selectedFilter == filter,
+                        onClick = { viewModel.setFilterOption(filter) },
+                        label = { Text(filter.label) },
+                        modifier = Modifier.testTag("filter_chip_${filter.name}")
+                    )
+                }
+            }
+
+            // Content Body based on UI State
+            when (val state = uiState) {
+                is PasswordVaultUiState.Loading -> {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator()
+                    }
+                }
+                is PasswordVaultUiState.Error -> {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text(text = state.message, color = MaterialTheme.colorScheme.error)
+                    }
+                }
+                is PasswordVaultUiState.Success -> {
+                    if (state.items.isEmpty()) {
+                        EmptyStateView(tabMode = tabMode)
+                    } else {
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            // Weak Password Alert Banner
+                            if (tabMode == PasswordTabMode.ACTIVE_VAULT && state.weakCount > 0) {
+                                Surface(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.6f)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Warning,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.error,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(10.dp))
+                                        Text(
+                                            text = "${state.weakCount} weak password(s) detected. Consider updating them for better security.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onErrorContainer
+                                        )
+                                    }
+                                }
+                            }
+
+                            LazyColumn(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                items(
+                                    items = state.items,
+                                    key = { it.metadata.id }
+                                ) { passwordItem ->
+                                    val isSelected = selectedIds.contains(passwordItem.metadata.id)
+
+                                    PasswordCard(
+                                        item = passwordItem,
+                                        isSelected = isSelected,
+                                        isSelectionMode = isSelectionMode,
+                                        onClick = {
+                                            if (isSelectionMode) {
+                                                viewModel.toggleSelection(passwordItem.metadata.id)
+                                            } else {
+                                                viewModel.openDetailModal(passwordItem)
+                                            }
+                                        },
+                                        onLongClick = {
+                                            viewModel.toggleSelection(passwordItem.metadata.id)
+                                        },
+                                        onFavoriteClick = {
+                                            viewModel.toggleFavorite(passwordItem)
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Detail Modal Dialog
+    selectedDetailItem?.let { detailItem ->
+        PasswordDetailModal(
+            item = detailItem,
+            decryptedPassword = decryptedPassword,
+            isRevealed = isPasswordRevealed,
+            onRevealRequested = { viewModel.revealPassword() },
+            onHideRequested = { viewModel.clearDecryptedPassword() },
+            onCopyAction = { label -> viewModel.logCopyAction(label) },
+            onEditRequested = {
+                editingItem = detailItem
+                showEditorDialog = true
+            },
+            onDeleteRequested = {
+                viewModel.moveToTrash(listOf(detailItem))
+            },
+            onClose = { viewModel.closeDetailModal() }
+        )
+    }
+
+    // Editor & Generator Dialog
+    if (showEditorDialog) {
+        PasswordEditorDialog(
+            initialItem = editingItem,
+            initialPlaintextPassword = decryptedPassword ?: "",
+            onSave = { title, username, email, password, websiteUrl, recoveryEmail, notes, tags, strength ->
+                viewModel.savePassword(
+                    existingItemId = editingItem?.metadata?.id,
+                    title = title,
+                    username = username,
+                    email = email,
+                    passwordText = password,
+                    websiteUrl = websiteUrl,
+                    recoveryEmail = recoveryEmail,
+                    notes = notes,
+                    tags = tags,
+                    strengthLabel = strength
+                )
+                showEditorDialog = false
+                editingItem = null
+            },
+            onDismiss = {
+                showEditorDialog = false
+                editingItem = null
+            }
+        )
+    }
+
+    // Confirmation Dialogs
+    confirmDialogAction?.let { action ->
+        val state = uiState as? PasswordVaultUiState.Success
+        val selectedItems = state?.items?.filter { selectedIds.contains(it.metadata.id) } ?: emptyList()
+
+        AlertDialog(
+            onDismissRequest = { confirmDialogAction = null },
+            title = {
+                Text(
+                    text = when (action) {
+                        "MOVE_TO_TRASH" -> "Move Credentials to Trash?"
+                        "RESTORE" -> "Restore Credentials?"
+                        "PERMANENT_DELETE" -> "Permanently Delete Credentials?"
+                        else -> "Confirm Action"
+                    }
+                )
+            },
+            text = {
+                Text(
+                    text = when (action) {
+                        "MOVE_TO_TRASH" -> "Are you sure you want to move ${selectedItems.size} item(s) to Secure Trash?"
+                        "RESTORE" -> "Are you sure you want to restore ${selectedItems.size} item(s) back to your active Vault?"
+                        "PERMANENT_DELETE" -> "This action is permanent and cannot be undone. Are you sure you want to purge ${selectedItems.size} item(s)?"
+                        else -> "Proceed with selected operation?"
+                    }
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        when (action) {
+                            "MOVE_TO_TRASH" -> viewModel.moveToTrash(selectedItems)
+                            "RESTORE" -> viewModel.restoreFromTrash(selectedItems)
+                            "PERMANENT_DELETE" -> viewModel.permanentDelete(selectedItems)
+                        }
+                        confirmDialogAction = null
+                    },
+                    colors = if (action == "PERMANENT_DELETE") ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error) else ButtonDefaults.buttonColors()
+                ) {
+                    Text("Confirm")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDialogAction = null }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun EmptyStateView(tabMode: PasswordTabMode) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(32.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(80.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = if (tabMode == PasswordTabMode.ACTIVE_VAULT) Icons.Default.VpnKey else Icons.Default.Delete,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(40.dp)
+                )
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            Text(
+                text = if (tabMode == PasswordTabMode.ACTIVE_VAULT) "No Passwords Stored" else "Trash is Empty",
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.onBackground
+            )
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            Text(
+                text = if (tabMode == PasswordTabMode.ACTIVE_VAULT) {
+                    "Your encrypted password vault is currently empty. Tap the '+' button below to add your first credential."
+                } else {
+                    "There are no trashed password credentials."
+                },
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
+            )
+        }
+    }
+}

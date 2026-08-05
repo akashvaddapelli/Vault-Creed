@@ -45,8 +45,10 @@ object VaultEntityMapper {
                 is VaultItemPayload.Password -> {
                     put("websiteUrl", payload.websiteUrl)
                     put("username", payload.username)
+                    put("email", payload.email)
                     put("encryptedPasswordRef", payload.encryptedPasswordRef)
                     put("recoveryEmail", payload.recoveryEmail)
+                    put("passwordStrength", payload.passwordStrength)
                     put("strengthScorePlaceholder", payload.strengthScorePlaceholder)
                 }
                 is VaultItemPayload.Note -> {
@@ -221,8 +223,10 @@ object VaultEntityMapper {
                 metadata = baseItem,
                 websiteUrl = json.optString("websiteUrl", ""),
                 username = json.optString("username", ""),
+                email = json.optString("email", ""),
                 encryptedPasswordRef = json.optString("encryptedPasswordRef", ""),
                 recoveryEmail = json.optString("recoveryEmail", ""),
+                passwordStrength = json.optString("passwordStrength", "Medium"),
                 strengthScorePlaceholder = json.optInt("strengthScorePlaceholder", 0)
             )
             "NOTE" -> VaultItemPayload.Note(

@@ -39,6 +39,18 @@ fun CategoryDetailScreen(
         return
     }
 
+    if (categoryType == VaultCategoryType.PASSWORDS) {
+        val context = LocalContext.current
+        val passwordVaultViewModel: com.example.ui.vault.password.PasswordVaultViewModel = viewModel(
+            factory = com.example.ui.vault.password.PasswordVaultViewModel.Factory(context.applicationContext)
+        )
+        com.example.ui.vault.password.PasswordVaultScreen(
+            viewModel = passwordVaultViewModel,
+            onBackClicked = onBackClicked
+        )
+        return
+    }
+
     val categoryItem = remember(categoryType) {
         VaultCategoryItem.getAllCategories().firstOrNull { it.type == categoryType }
             ?: VaultCategoryItem.getAllCategories().first()

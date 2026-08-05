@@ -24,6 +24,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import java.util.UUID
 
+import com.example.data.storage.contract.ThumbnailService
+
 /**
  * Production implementation of [ImageImportService] orchestrating the secure image import pipeline.
  *
@@ -32,11 +34,12 @@ import java.util.UUID
  * 2. Extract safe structural metadata (dimensions, orientation, size) via [ImageMetadataExtractor].
  * 3. Calculate unencrypted payload SHA-256 checksum via [IntegrityService].
  * 4. Duplicate Detection: Query existing active items in Room database. If checksum matches, emit [ImageImportState.DuplicateDetected] and halt import.
- * 5. Encrypt payload via Keystore AES-256 [EncryptionService].
- * 6. Zero-Memory Wipe: Immediately overwrite and clear unencrypted memory byte arrays to maintain Zero-Disk Trace policy.
- * 7. Write encrypted binary payload to vault storage sandbox via [StorageService].
- * 8. Save [VaultItemPayload.Image] metadata index entry into Room database via [MetadataService].
- * 9. Emit audit trail log event via [AuditLogService].
+ * 5. Generate encrypted thumbnail via [ThumbnailService].
+ * 6. Encrypt payload via Keystore AES-256 [EncryptionService].
+ * 7. Zero-Memory Wipe: Immediately overwrite and clear unencrypted memory byte arrays to maintain Zero-Disk Trace policy.
+ * 8. Write encrypted binary payload to vault storage sandbox via [StorageService].
+ * 9. Save [VaultItemPayload.Image] metadata index entry into Room database via [MetadataService].
+ * 10. Emit audit trail log event via [AuditLogService].
  */
 class ImageImportServiceImpl(
     private val context: Context,
@@ -46,6 +49,7 @@ class ImageImportServiceImpl(
     private val integrityService: IntegrityService,
     private val vaultDao: VaultDao,
     private val auditLogService: AuditLogService? = null,
+    private val thumbnailService: ThumbnailService? = null,
     private val metadataExtractor: ImageMetadataExtractor = ImageMetadataExtractor(context)
 ) : ImageImportService {
 
@@ -117,9 +121,19 @@ class ImageImportServiceImpl(
             // Non-blocking fallback if query fails
         }
 
-        // Step 4: Encrypt raw payload
+        // Step 4: Encrypt raw payload & generate encrypted thumbnail
         emit(ImageImportState.Encrypting)
         val itemId = UUID.randomUUID().toString()
+
+        // Generate and store encrypted thumbnail payload
+        thumbnailService?.let { thumbSvc ->
+            try {
+                thumbSvc.generateAndStoreThumbnail(itemId, rawBytes)
+            } catch (_: Exception) {
+                // Non-blocking thumbnail generation fallback
+            }
+        }
+
         val encryptResult = encryptionService.encrypt(rawBytes)
 
         // Zero-Memory Wipe on raw bytes

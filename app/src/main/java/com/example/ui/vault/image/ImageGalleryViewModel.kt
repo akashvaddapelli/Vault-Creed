@@ -1,31 +1,41 @@
 package com.example.ui.vault.image
 
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import androidx.core.content.FileProvider
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.example.data.model.BaseVaultItem
 import com.example.data.model.VaultCategoryType
 import com.example.data.model.VaultItemPayload
+import com.example.data.model.VaultItemStatus
 import com.example.data.storage.contract.AuditLogService
 import com.example.data.storage.contract.EncryptionService
+import com.example.data.storage.contract.ExportService
 import com.example.data.storage.contract.IntegrityService
 import com.example.data.storage.contract.MetadataService
 import com.example.data.storage.contract.StorageRepository
 import com.example.data.storage.contract.StorageService
+import com.example.data.storage.contract.ThumbnailService
 import com.example.data.storage.contract.TrashService
 import com.example.data.storage.db.VaultDatabase
 import com.example.data.storage.impl.AuditLogServiceImpl
 import com.example.data.storage.impl.EncryptionServiceImpl
+import com.example.data.storage.impl.ExportServiceImpl
 import com.example.data.storage.impl.IntegrityServiceImpl
 import com.example.data.storage.impl.MetadataServiceImpl
 import com.example.data.storage.impl.StorageRepositoryImpl
 import com.example.data.storage.impl.StorageServiceImpl
+import com.example.data.storage.impl.ThumbnailServiceImpl
 import com.example.data.storage.impl.TrashServiceImpl
 import com.example.data.storage.model.AuditEventType
 import com.example.data.storage.model.AuditLogSeverity
+import com.example.data.storage.model.ExportDestination
+import com.example.data.storage.model.ExportDestinationMode
 import com.example.data.storage.model.StorageError
 import com.example.data.vault.image.ImageImportService
 import com.example.data.vault.image.ImageImportServiceImpl
@@ -35,13 +45,64 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
+
+/**
+ * Gallery View Tab Mode: Vault vs Trash.
+ */
+enum class GalleryTabMode(val label: String) {
+    ACTIVE_VAULT("Vault Gallery"),
+    SECURE_TRASH("Secure Trash")
+}
+
+/**
+ * Sort options supported by the Image Vault.
+ */
+enum class SortOption(val label: String) {
+    NEWEST("Newest First"),
+    OLDEST("Oldest First"),
+    NAME_A_Z("Name A-Z"),
+    NAME_Z_A("Name Z-A"),
+    FILE_SIZE("File Size"),
+    IMPORT_DATE("Import Date"),
+    FAVORITES_FIRST("Favorites First")
+}
+
+/**
+ * Metadata filter options supported by the Image Vault.
+ */
+enum class FilterOption(val label: String) {
+    ALL("All Images"),
+    FAVORITES("Favorites"),
+    RECENTLY_IMPORTED("Recently Imported"),
+    RECENTLY_VIEWED("Recently Viewed"),
+    LARGE_FILES("Large Files (>5MB)"),
+    PNG("PNG"),
+    JPEG("JPEG"),
+    WEBP("WEBP"),
+    GIF("GIF"),
+    HEIF("HEIF / HEIC"),
+    HDR("HDR Placeholder")
+}
+
+/**
+ * Types of confirmation dialogs for destructive or bulk actions.
+ */
+sealed interface ConfirmationDialogType {
+    data class MoveToTrash(val items: List<VaultItemPayload.Image>) : ConfirmationDialogType
+    data class PermanentDelete(val items: List<VaultItemPayload.Image>) : ConfirmationDialogType
+    data class Restore(val items: List<VaultItemPayload.Image>) : ConfirmationDialogType
+}
 
 sealed interface ImageGalleryState {
     object Loading : ImageGalleryState
     data class Success(
         val items: List<VaultItemPayload.Image>,
+        val filteredCount: Int,
+        val totalCount: Int,
         val importProgress: BatchImageImportProgress? = null,
         val lastImportSummary: ImportSummary? = null
     ) : ImageGalleryState
@@ -50,17 +111,51 @@ sealed interface ImageGalleryState {
 }
 
 /**
- * ViewModel for the Image Gallery & Secure Image Viewer.
- * Strictly complies with Session Security & Zero-Memory Wipe policies.
+ * Comprehensive ViewModel for the Image Vault & Secure Image Viewer.
+ * Orchestrates Favorites, Move to Trash, Restore, Export, Permanent Delete,
+ * Multi-Selection Mode, Bulk Actions, Search, Sorting, Filtering, and Audit Logging.
+ * Strictly enforces FLAG_SECURE, Zero-Disk Trace, and Memory Zeroization rules.
  */
 class ImageGalleryViewModel(
     private val imageImportService: ImageImportService,
     private val storageRepository: StorageRepository,
-    private val auditLogService: AuditLogService
+    private val metadataService: MetadataService,
+    private val trashService: TrashService,
+    private val exportService: ExportService,
+    private val auditLogService: AuditLogService,
+    private val thumbnailService: ThumbnailService,
+    private val integrityService: IntegrityService
 ) : ViewModel() {
+
+    private val _rawActiveItems = MutableStateFlow<List<VaultItemPayload.Image>>(emptyList())
+    private val _rawTrashedItems = MutableStateFlow<List<VaultItemPayload.Image>>(emptyList())
 
     private val _galleryState = MutableStateFlow<ImageGalleryState>(ImageGalleryState.Loading)
     val galleryState: StateFlow<ImageGalleryState> = _galleryState.asStateFlow()
+
+    private val _tabMode = MutableStateFlow(GalleryTabMode.ACTIVE_VAULT)
+    val tabMode: StateFlow<GalleryTabMode> = _tabMode.asStateFlow()
+
+    private val _searchQuery = MutableStateFlow("")
+    val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
+
+    private val _sortOption = MutableStateFlow(SortOption.NEWEST)
+    val sortOption: StateFlow<SortOption> = _sortOption.asStateFlow()
+
+    private val _filterOption = MutableStateFlow(FilterOption.ALL)
+    val filterOption: StateFlow<FilterOption> = _filterOption.asStateFlow()
+
+    private val _isSelectionMode = MutableStateFlow(false)
+    val isSelectionMode: StateFlow<Boolean> = _isSelectionMode.asStateFlow()
+
+    private val _selectedItemIds = MutableStateFlow<Set<String>>(emptySet())
+    val selectedItemIds: StateFlow<Set<String>> = _selectedItemIds.asStateFlow()
+
+    private val _confirmationDialog = MutableStateFlow<ConfirmationDialogType?>(null)
+    val confirmationDialog: StateFlow<ConfirmationDialogType?> = _confirmationDialog.asStateFlow()
+
+    private val _bulkProgress = MutableStateFlow<Pair<String, Float>?>(null)
+    val bulkProgress: StateFlow<Pair<String, Float>?> = _bulkProgress.asStateFlow()
 
     private val _activeViewerItem = MutableStateFlow<VaultItemPayload.Image?>(null)
     val activeViewerItem: StateFlow<VaultItemPayload.Image?> = _activeViewerItem.asStateFlow()
@@ -74,34 +169,373 @@ class ImageGalleryViewModel(
     private val _viewerError = MutableStateFlow<String?>(null)
     val viewerError: StateFlow<String?> = _viewerError.asStateFlow()
 
+    private val _thumbnailBitmaps = MutableStateFlow<Map<String, Bitmap>>(emptyMap())
+    val thumbnailBitmaps: StateFlow<Map<String, Bitmap>> = _thumbnailBitmaps.asStateFlow()
+
+    private val _integrityCheckState = MutableStateFlow<Pair<String, Boolean?>?>(null)
+    val integrityCheckState: StateFlow<Pair<String, Boolean?>?> = _integrityCheckState.asStateFlow()
+
     init {
-        loadImages()
+        observeVaultData()
     }
 
-    fun loadImages() {
+    private fun observeVaultData() {
         viewModelScope.launch {
-            _galleryState.value = ImageGalleryState.Loading
-            storageRepository.observeItemsByCategory(VaultCategoryType.IMAGES).collect { items ->
-                val imagePayloads = items.map { baseItem ->
-                    VaultItemPayload.Image(
-                        metadata = baseItem,
-                        mimeType = "image/jpeg"
-                    )
+            // Observe Active Vault Items
+            launch {
+                storageRepository.observeItemsByCategory(VaultCategoryType.IMAGES).collect { baseItems ->
+                    _rawActiveItems.value = baseItems.map { baseItem ->
+                        VaultItemPayload.Image(metadata = baseItem, mimeType = "image/jpeg")
+                    }
+                    updateProcessedGalleryState()
                 }
-                if (imagePayloads.isEmpty()) {
-                    _galleryState.value = ImageGalleryState.Empty
-                } else {
-                    _galleryState.value = ImageGalleryState.Success(items = imagePayloads)
+            }
+
+            // Observe Trashed Items
+            launch {
+                trashService.observeTrashedItems().collect { trashedBaseItems ->
+                    _rawTrashedItems.value = trashedBaseItems.filter { it.category == VaultCategoryType.IMAGES }.map { baseItem ->
+                        VaultItemPayload.Image(metadata = baseItem, mimeType = "image/jpeg")
+                    }
+                    updateProcessedGalleryState()
                 }
             }
         }
     }
 
+    fun setTabMode(mode: GalleryTabMode) {
+        _tabMode.value = mode
+        clearSelection()
+        updateProcessedGalleryState()
+    }
+
+    fun updateSearchQuery(query: String) {
+        _searchQuery.value = query
+        if (query.isNotBlank()) {
+            viewModelScope.launch {
+                auditLogService.logEvent(
+                    eventType = AuditEventType.SEARCH_PERFORMED,
+                    description = "Metadata search performed with query string: '$query'",
+                    severity = AuditLogSeverity.INFO
+                )
+            }
+        }
+        updateProcessedGalleryState()
+    }
+
+    fun setSortOption(option: SortOption) {
+        _sortOption.value = option
+        updateProcessedGalleryState()
+    }
+
+    fun setFilterOption(option: FilterOption) {
+        _filterOption.value = option
+        updateProcessedGalleryState()
+    }
+
+    private fun updateProcessedGalleryState() {
+        val rawSource = if (_tabMode.value == GalleryTabMode.ACTIVE_VAULT) _rawActiveItems.value else _rawTrashedItems.value
+        val totalCount = rawSource.size
+
+        if (rawSource.isEmpty()) {
+            _galleryState.value = ImageGalleryState.Empty
+            return
+        }
+
+        val query = _searchQuery.value.trim().lowercase()
+        val filter = _filterOption.value
+        val sort = _sortOption.value
+
+        // Step 1: Filter by metadata query
+        var processed = rawSource.filter { item ->
+            if (query.isBlank()) true else item.metadata.matchesMetadataQuery(query)
+        }
+
+        // Step 2: Filter by category / format / attribute
+        processed = processed.filter { item ->
+            val meta = item.metadata
+            val name = meta.displayName.lowercase()
+            val size = meta.sizeBytes
+            val now = System.currentTimeMillis()
+
+            when (filter) {
+                FilterOption.ALL -> true
+                FilterOption.FAVORITES -> meta.isFavorite
+                FilterOption.RECENTLY_IMPORTED -> (now - meta.createdAt) <= (24 * 60 * 60 * 1000L)
+                FilterOption.RECENTLY_VIEWED -> meta.lastViewedAt != null
+                FilterOption.LARGE_FILES -> size >= (5 * 1024 * 1024L)
+                FilterOption.PNG -> name.endsWith(".png") || item.mimeType.contains("png")
+                FilterOption.JPEG -> name.endsWith(".jpg") || name.endsWith(".jpeg") || item.mimeType.contains("jpeg")
+                FilterOption.WEBP -> name.endsWith(".webp") || item.mimeType.contains("webp")
+                FilterOption.GIF -> name.endsWith(".gif") || item.mimeType.contains("gif")
+                FilterOption.HEIF -> name.endsWith(".heic") || name.endsWith(".heif")
+                FilterOption.HDR -> name.contains("hdr") || meta.notes.lowercase().contains("hdr")
+            }
+        }
+
+        // Step 3: Sorting
+        processed = when (sort) {
+            SortOption.NEWEST -> processed.sortedByDescending { it.metadata.modifiedAt }
+            SortOption.OLDEST -> processed.sortedBy { it.metadata.modifiedAt }
+            SortOption.NAME_A_Z -> processed.sortedBy { it.metadata.displayName.lowercase() }
+            SortOption.NAME_Z_A -> processed.sortedByDescending { it.metadata.displayName.lowercase() }
+            SortOption.FILE_SIZE -> processed.sortedByDescending { it.metadata.sizeBytes }
+            SortOption.IMPORT_DATE -> processed.sortedByDescending { it.metadata.createdAt }
+            SortOption.FAVORITES_FIRST -> processed.sortedWith(
+                compareByDescending<VaultItemPayload.Image> { it.metadata.isFavorite }
+                    .thenByDescending { it.metadata.modifiedAt }
+            )
+        }
+
+        if (processed.isEmpty()) {
+            _galleryState.value = ImageGalleryState.Empty
+        } else {
+            val currentSuccess = _galleryState.value as? ImageGalleryState.Success
+            _galleryState.value = ImageGalleryState.Success(
+                items = processed,
+                filteredCount = processed.size,
+                totalCount = totalCount,
+                importProgress = currentSuccess?.importProgress,
+                lastImportSummary = currentSuccess?.lastImportSummary
+            )
+            loadThumbnailsFor(processed)
+        }
+    }
+
+    private fun loadThumbnailsFor(items: List<VaultItemPayload.Image>) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val currentMap = _thumbnailBitmaps.value.toMutableMap()
+            var mapChanged = false
+            items.forEach { imageItem ->
+                val id = imageItem.metadata.id
+                if (!currentMap.containsKey(id)) {
+                    if (!thumbnailService.hasThumbnail(id)) {
+                        val rawResult = storageRepository.getItemRawBytes(id)
+                        val rawBytes = rawResult.getOrNull()
+                        if (rawBytes != null) {
+                            thumbnailService.generateAndStoreThumbnail(id, rawBytes)
+                            rawBytes.fill(0)
+                        }
+                    }
+                    val thumbResult = thumbnailService.getDecryptedThumbnailBitmap(id)
+                    thumbResult.getOrNull()?.let { bitmap ->
+                        currentMap[id] = bitmap
+                        mapChanged = true
+                    }
+                }
+            }
+            if (mapChanged) {
+                _thumbnailBitmaps.value = currentMap
+            }
+        }
+    }
+
+    // --- Selection Mode Logic ---
+    fun toggleSelectionMode() {
+        val newMode = !_isSelectionMode.value
+        _isSelectionMode.value = newMode
+        if (!newMode) {
+            _selectedItemIds.value = emptySet()
+        }
+    }
+
+    fun toggleItemSelection(id: String) {
+        val current = _selectedItemIds.value.toMutableSet()
+        if (current.contains(id)) {
+            current.remove(id)
+        } else {
+            current.add(id)
+        }
+        _selectedItemIds.value = current
+        if (current.isEmpty() && _isSelectionMode.value) {
+            _isSelectionMode.value = false
+        }
+    }
+
+    fun selectAll() {
+        val currentItems = (_galleryState.value as? ImageGalleryState.Success)?.items ?: emptyList()
+        _selectedItemIds.value = currentItems.map { it.metadata.id }.toSet()
+        _isSelectionMode.value = true
+    }
+
+    fun deselectAll() {
+        _selectedItemIds.value = emptySet()
+        _isSelectionMode.value = false
+    }
+
+    fun clearSelection() {
+        _selectedItemIds.value = emptySet()
+        _isSelectionMode.value = false
+    }
+
+    // --- Part 1: Favorites ---
+    fun toggleFavorite(item: VaultItemPayload.Image) {
+        viewModelScope.launch {
+            val targetState = !item.metadata.isFavorite
+            metadataService.updateMetadata(item.metadata.id) { current ->
+                current.copy(isFavorite = targetState, modifiedAt = System.currentTimeMillis())
+            }
+            auditLogService.logEvent(
+                eventType = if (targetState) AuditEventType.IMAGE_FAVORITED else AuditEventType.IMAGE_UNFAVORITED,
+                description = "Image asset ID ${item.metadata.id} (${item.metadata.displayName}) favorite status set to $targetState",
+                severity = AuditLogSeverity.INFO
+            )
+        }
+    }
+
+    // --- Part 2: Move to Secure Trash ---
+    fun requestMoveToTrash(items: List<VaultItemPayload.Image>) {
+        if (items.isEmpty()) return
+        _confirmationDialog.value = ConfirmationDialogType.MoveToTrash(items)
+    }
+
+    fun confirmMoveToTrash(items: List<VaultItemPayload.Image>) {
+        _confirmationDialog.value = null
+        viewModelScope.launch {
+            _bulkProgress.value = Pair("Moving ${items.size} items to Secure Trash...", 0f)
+            items.forEachIndexed { index, item ->
+                trashService.moveToTrash(item.metadata.id)
+                auditLogService.logEvent(
+                    eventType = AuditEventType.IMAGE_MOVED_TO_TRASH,
+                    description = "Moved image ${item.metadata.displayName} (ID: ${item.metadata.id}) to Secure Trash",
+                    severity = AuditLogSeverity.INFO
+                )
+                _bulkProgress.value = Pair("Moving ${index + 1}/${items.size}...", (index + 1).toFloat() / items.size)
+            }
+            _bulkProgress.value = null
+            clearSelection()
+        }
+    }
+
+    // --- Part 3: Restore ---
+    fun requestRestore(items: List<VaultItemPayload.Image>) {
+        if (items.isEmpty()) return
+        _confirmationDialog.value = ConfirmationDialogType.Restore(items)
+    }
+
+    fun confirmRestore(items: List<VaultItemPayload.Image>) {
+        _confirmationDialog.value = null
+        viewModelScope.launch {
+            _bulkProgress.value = Pair("Restoring ${items.size} items to Encrypted Vault...", 0f)
+            items.forEachIndexed { index, item ->
+                trashService.restoreFromTrash(item.metadata.id)
+                auditLogService.logEvent(
+                    eventType = AuditEventType.IMAGE_RESTORED,
+                    description = "Restored image ${item.metadata.displayName} (ID: ${item.metadata.id}) back to Vault",
+                    severity = AuditLogSeverity.INFO
+                )
+                _bulkProgress.value = Pair("Restoring ${index + 1}/${items.size}...", (index + 1).toFloat() / items.size)
+            }
+            _bulkProgress.value = null
+            clearSelection()
+        }
+    }
+
+    // --- Part 4: Export ---
+    fun exportItems(context: Context, items: List<VaultItemPayload.Image>) {
+        if (items.isEmpty()) return
+        viewModelScope.launch {
+            _bulkProgress.value = Pair("Preparing ${items.size} images for secure export...", 0f)
+            val exportedUris = mutableListOf<Uri>()
+
+            items.forEachIndexed { index, item ->
+                val exportResult = exportService.exportItem(
+                    item.metadata.id,
+                    ExportDestination(mode = ExportDestinationMode.TEMPORARY_CACHE)
+                )
+                val filePath = exportResult.getOrNull()
+                if (filePath != null) {
+                    val exportedFile = File(filePath)
+                    val contentUri = FileProvider.getUriForFile(
+                        context,
+                        "${context.packageName}.fileprovider",
+                        exportedFile
+                    )
+                    exportedUris.add(contentUri)
+
+                    auditLogService.logEvent(
+                        eventType = AuditEventType.IMAGE_EXPORTED,
+                        description = "Exported decrypted temporary image copy of ${item.metadata.displayName}",
+                        severity = AuditLogSeverity.INFO
+                    )
+                }
+                _bulkProgress.value = Pair("Exporting ${index + 1}/${items.size}...", (index + 1).toFloat() / items.size)
+            }
+
+            _bulkProgress.value = null
+
+            if (exportedUris.isNotEmpty()) {
+                val intent = if (exportedUris.size == 1) {
+                    Intent(Intent.ACTION_SEND).apply {
+                        type = "image/*"
+                        putExtra(Intent.EXTRA_STREAM, exportedUris.first())
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                } else {
+                    Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                        type = "image/*"
+                        putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(exportedUris))
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                }
+
+                val chooser = Intent.createChooser(intent, "Export Encrypted Image(s)")
+                chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(chooser)
+            }
+
+            clearSelection()
+        }
+    }
+
+    // --- Part 5: Permanent Delete ---
+    fun requestPermanentDelete(items: List<VaultItemPayload.Image>) {
+        if (items.isEmpty()) return
+        _confirmationDialog.value = ConfirmationDialogType.PermanentDelete(items)
+    }
+
+    fun confirmPermanentDelete(items: List<VaultItemPayload.Image>) {
+        _confirmationDialog.value = null
+        viewModelScope.launch {
+            _bulkProgress.value = Pair("Permanently deleting ${items.size} items...", 0f)
+            items.forEachIndexed { index, item ->
+                val id = item.metadata.id
+                trashService.permanentlyDelete(id)
+                thumbnailService.invalidateThumbnail(id)
+
+                // Remove bitmap cached in memory
+                val map = _thumbnailBitmaps.value.toMutableMap()
+                map.remove(id)?.recycle()
+                _thumbnailBitmaps.value = map
+
+                auditLogService.logEvent(
+                    eventType = AuditEventType.IMAGE_DELETED,
+                    description = "Permanently deleted encrypted payload, thumbnail, and metadata for item ID: $id (${item.metadata.displayName})",
+                    severity = AuditLogSeverity.WARNING
+                )
+                _bulkProgress.value = Pair("Deleting ${index + 1}/${items.size}...", (index + 1).toFloat() / items.size)
+            }
+            _bulkProgress.value = null
+            clearSelection()
+        }
+    }
+
+    fun dismissConfirmationDialog() {
+        _confirmationDialog.value = null
+    }
+
+    // --- Import ---
     fun importImageUris(uris: List<Uri>) {
         if (uris.isEmpty()) return
         val startTime = System.currentTimeMillis()
 
         viewModelScope.launch {
+            auditLogService.logEvent(
+                eventType = AuditEventType.BULK_OPERATION_STARTED,
+                description = "Started batch import of ${uris.size} image assets",
+                severity = AuditLogSeverity.INFO
+            )
+
             imageImportService.batchImportImageUris(uris).collect { progress ->
                 val currentItems = (_galleryState.value as? ImageGalleryState.Success)?.items ?: emptyList()
                 var summary: ImportSummary? = null
@@ -121,13 +555,33 @@ class ImageGalleryViewModel(
                         totalSizeBytesImported = totalSize,
                         averageImportTimeMs = avgTime
                     )
+
+                    auditLogService.logEvent(
+                        eventType = AuditEventType.BULK_OPERATION_COMPLETED,
+                        description = "Completed batch import. Imported: ${progress.importedItems.size}, Duplicates: ${progress.duplicatesCount}, Failed: ${progress.failedItems.size}",
+                        severity = AuditLogSeverity.INFO
+                    )
                 }
 
                 _galleryState.value = ImageGalleryState.Success(
                     items = currentItems,
+                    filteredCount = currentItems.size,
+                    totalCount = currentItems.size,
                     importProgress = if (progress.isFinished) null else progress,
                     lastImportSummary = summary
                 )
+            }
+        }
+    }
+
+    // --- Viewer Control & Integrity Verification ---
+    fun verifyImageIntegrity(itemId: String) {
+        viewModelScope.launch {
+            _integrityCheckState.value = Pair(itemId, null)
+            withContext(Dispatchers.IO) {
+                val result = integrityService.detectCorruption(itemId)
+                val isCorrupted = result.getOrDefault(false)
+                _integrityCheckState.value = Pair(itemId, isCorrupted)
             }
         }
     }
@@ -179,6 +633,11 @@ class ImageGalleryViewModel(
                             severity = AuditLogSeverity.ERROR
                         )
                         return@withContext
+                    }
+
+                    // Update lastViewedAt timestamp
+                    metadataService.updateMetadata(item.metadata.id) {
+                        it.copy(lastViewedAt = System.currentTimeMillis())
                     }
 
                     _viewerDecryptedBitmap.value = bitmap
@@ -240,11 +699,21 @@ class ImageGalleryViewModel(
         _activeViewerItem.value = null
         _viewerLoading.value = false
         _viewerError.value = null
+        _integrityCheckState.value = null
     }
 
     override fun onCleared() {
         super.onCleared()
         purgeSessionMemory()
+        _thumbnailBitmaps.value.values.forEach { bitmap ->
+            if (!bitmap.isRecycled) {
+                bitmap.recycle()
+            }
+        }
+        _thumbnailBitmaps.value = emptyMap()
+        viewModelScope.launch {
+            exportService.clearExportedCache()
+        }
     }
 
     class Factory(private val context: Context) : ViewModelProvider.Factory {
@@ -260,6 +729,8 @@ class ImageGalleryViewModel(
             val integrityService: IntegrityService = IntegrityServiceImpl(storageService, metadataService)
             val trashService: TrashService = TrashServiceImpl(vaultDao, metadataService, storageService)
             val auditLogService: AuditLogService = AuditLogServiceImpl(auditDao)
+            val thumbnailService: ThumbnailService = ThumbnailServiceImpl(context.applicationContext, encryptionService)
+            val exportService: ExportService = ExportServiceImpl(context.applicationContext, storageService, encryptionService, metadataService)
 
             val imageImportService: ImageImportService = ImageImportServiceImpl(
                 context = context.applicationContext,
@@ -268,7 +739,8 @@ class ImageGalleryViewModel(
                 metadataService = metadataService,
                 integrityService = integrityService,
                 vaultDao = vaultDao,
-                auditLogService = auditLogService
+                auditLogService = auditLogService,
+                thumbnailService = thumbnailService
             )
 
             val storageRepository: StorageRepository = StorageRepositoryImpl(
@@ -283,7 +755,12 @@ class ImageGalleryViewModel(
             return ImageGalleryViewModel(
                 imageImportService = imageImportService,
                 storageRepository = storageRepository,
-                auditLogService = auditLogService
+                metadataService = metadataService,
+                trashService = trashService,
+                exportService = exportService,
+                auditLogService = auditLogService,
+                thumbnailService = thumbnailService,
+                integrityService = integrityService
             ) as T
         }
     }

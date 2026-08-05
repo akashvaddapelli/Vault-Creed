@@ -5,19 +5,28 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.*
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.DeleteForever
+import androidx.compose.material.icons.outlined.Favorite
+import androidx.compose.material.icons.outlined.FilterList
+import androidx.compose.material.icons.outlined.FolderZip
+import androidx.compose.material.icons.outlined.RestoreFromTrash
+import androidx.compose.material.icons.outlined.Sort
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -31,13 +40,29 @@ fun ImageGalleryScreen(
     viewModel: ImageGalleryViewModel,
     onBackClicked: () -> Unit
 ) {
+    val context = LocalContext.current
+
     val galleryState by viewModel.galleryState.collectAsStateWithLifecycle()
+    val tabMode by viewModel.tabMode.collectAsStateWithLifecycle()
+    val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
+    val sortOption by viewModel.sortOption.collectAsStateWithLifecycle()
+    val filterOption by viewModel.filterOption.collectAsStateWithLifecycle()
+    val isSelectionMode by viewModel.isSelectionMode.collectAsStateWithLifecycle()
+    val selectedItemIds by viewModel.selectedItemIds.collectAsStateWithLifecycle()
+    val confirmationDialog by viewModel.confirmationDialog.collectAsStateWithLifecycle()
+    val bulkProgress by viewModel.bulkProgress.collectAsStateWithLifecycle()
+
     val activeViewerItem by viewModel.activeViewerItem.collectAsStateWithLifecycle()
     val viewerDecryptedBitmap by viewModel.viewerDecryptedBitmap.collectAsStateWithLifecycle()
     val viewerLoading by viewModel.viewerLoading.collectAsStateWithLifecycle()
     val viewerError by viewModel.viewerError.collectAsStateWithLifecycle()
+    val thumbnailBitmaps by viewModel.thumbnailBitmaps.collectAsStateWithLifecycle()
+    val integrityCheckState by viewModel.integrityCheckState.collectAsStateWithLifecycle()
 
-    // Multi-photo picker launcher using modern PickMultipleVisualMedia
+    var isSearchActive by remember { mutableStateOf(false) }
+    var isSortMenuExpanded by remember { mutableStateOf(false) }
+
+    // Multi-photo picker launcher
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickMultipleVisualMedia(50)
     ) { uris ->
@@ -50,68 +75,274 @@ fun ImageGalleryScreen(
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Default.Image,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(24.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
+            if (isSelectionMode) {
+                // Contextual Selection Bar
+                TopAppBar(
+                    title = {
                         Text(
-                            text = "Image Vault",
-                            style = MaterialTheme.typography.titleLarge.copy(
-                                fontWeight = FontWeight.Bold
-                            )
+                            text = "${selectedItemIds.size} Selected",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
                         )
-                    }
-                },
-                navigationIcon = {
-                    IconButton(
-                        onClick = onBackClicked,
-                        modifier = Modifier.testTag("gallery_back_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.ArrowBack,
-                            contentDescription = "Back to Vault Home"
-                        )
-                    }
-                },
-                actions = {
-                    IconButton(
-                        onClick = {
-                            photoPickerLauncher.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                            )
+                    },
+                    navigationIcon = {
+                        IconButton(
+                            onClick = { viewModel.clearSelection() },
+                            modifier = Modifier.testTag("selection_clear_button")
+                        ) {
+                            Icon(imageVector = Icons.Default.Close, contentDescription = "Clear Selection")
+                        }
+                    },
+                    actions = {
+                        IconButton(
+                            onClick = { viewModel.selectAll() },
+                            modifier = Modifier.testTag("selection_select_all_button")
+                        ) {
+                            Icon(imageVector = Icons.Default.SelectAll, contentDescription = "Select All")
+                        }
+
+                        if (tabMode == GalleryTabMode.ACTIVE_VAULT) {
+                            IconButton(
+                                onClick = {
+                                    val currentItems = (galleryState as? ImageGalleryState.Success)?.items ?: emptyList()
+                                    val selected = currentItems.filter { selectedItemIds.contains(it.metadata.id) }
+                                    val allFav = selected.all { it.metadata.isFavorite }
+                                    selected.forEach { viewModel.toggleFavorite(it) }
+                                },
+                                modifier = Modifier.testTag("selection_favorite_button")
+                            ) {
+                                Icon(imageVector = Icons.Outlined.Favorite, contentDescription = "Favorite Selected")
+                            }
+
+                            IconButton(
+                                onClick = {
+                                    val currentItems = (galleryState as? ImageGalleryState.Success)?.items ?: emptyList()
+                                    val selected = currentItems.filter { selectedItemIds.contains(it.metadata.id) }
+                                    viewModel.exportItems(context, selected)
+                                },
+                                modifier = Modifier.testTag("selection_export_button")
+                            ) {
+                                Icon(imageVector = Icons.Default.IosShare, contentDescription = "Export Selected")
+                            }
+
+                            IconButton(
+                                onClick = {
+                                    val currentItems = (galleryState as? ImageGalleryState.Success)?.items ?: emptyList()
+                                    val selected = currentItems.filter { selectedItemIds.contains(it.metadata.id) }
+                                    viewModel.requestMoveToTrash(selected)
+                                },
+                                modifier = Modifier.testTag("selection_trash_button")
+                            ) {
+                                Icon(imageVector = Icons.Default.Delete, contentDescription = "Move Selected to Trash", tint = MaterialTheme.colorScheme.error)
+                            }
+                        } else {
+                            // Secure Trash Mode Contextual Actions
+                            IconButton(
+                                onClick = {
+                                    val currentItems = (galleryState as? ImageGalleryState.Success)?.items ?: emptyList()
+                                    val selected = currentItems.filter { selectedItemIds.contains(it.metadata.id) }
+                                    viewModel.requestRestore(selected)
+                                },
+                                modifier = Modifier.testTag("selection_restore_button")
+                            ) {
+                                Icon(imageVector = Icons.Outlined.RestoreFromTrash, contentDescription = "Restore Selected")
+                            }
+
+                            IconButton(
+                                onClick = {
+                                    val currentItems = (galleryState as? ImageGalleryState.Success)?.items ?: emptyList()
+                                    val selected = currentItems.filter { selectedItemIds.contains(it.metadata.id) }
+                                    viewModel.requestPermanentDelete(selected)
+                                },
+                                modifier = Modifier.testTag("selection_delete_forever_button")
+                            ) {
+                                Icon(imageVector = Icons.Outlined.DeleteForever, contentDescription = "Delete Permanently", tint = MaterialTheme.colorScheme.error)
+                            }
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.primaryContainer
+                    )
+                )
+            } else {
+                // Standard Top AppBar
+                Column {
+                    TopAppBar(
+                        title = {
+                            if (isSearchActive) {
+                                OutlinedTextField(
+                                    value = searchQuery,
+                                    onValueChange = { viewModel.updateSearchQuery(it) },
+                                    placeholder = { Text("Search by name, tags, notes...") },
+                                    singleLine = true,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(end = 8.dp)
+                                        .testTag("gallery_search_input"),
+                                    trailingIcon = {
+                                        if (searchQuery.isNotEmpty()) {
+                                            IconButton(onClick = { viewModel.updateSearchQuery("") }) {
+                                                Icon(imageVector = Icons.Default.Clear, contentDescription = "Clear Search")
+                                            }
+                                        }
+                                    }
+                                )
+                            } else {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        imageVector = Icons.Default.Image,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(24.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = if (tabMode == GalleryTabMode.ACTIVE_VAULT) "Image Vault" else "Secure Trash",
+                                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
+                                    )
+                                }
+                            }
                         },
-                        modifier = Modifier.testTag("gallery_import_action")
+                        navigationIcon = {
+                            IconButton(
+                                onClick = {
+                                    if (isSearchActive) {
+                                        isSearchActive = false
+                                        viewModel.updateSearchQuery("")
+                                    } else {
+                                        onBackClicked()
+                                    }
+                                },
+                                modifier = Modifier.testTag("gallery_back_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.ArrowBack,
+                                    contentDescription = "Back"
+                                )
+                            }
+                        },
+                        actions = {
+                            IconButton(
+                                onClick = { isSearchActive = !isSearchActive },
+                                modifier = Modifier.testTag("gallery_search_toggle")
+                            ) {
+                                Icon(
+                                    imageVector = if (isSearchActive) Icons.Default.Close else Icons.Default.Search,
+                                    contentDescription = "Search"
+                                )
+                            }
+
+                            Box {
+                                IconButton(
+                                    onClick = { isSortMenuExpanded = true },
+                                    modifier = Modifier.testTag("gallery_sort_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Sort,
+                                        contentDescription = "Sort Images"
+                                    )
+                                }
+
+                                DropdownMenu(
+                                    expanded = isSortMenuExpanded,
+                                    onDismissRequest = { isSortMenuExpanded = false }
+                                ) {
+                                    SortOption.values().forEach { option ->
+                                        DropdownMenuItem(
+                                            text = { Text(option.label) },
+                                            onClick = {
+                                                viewModel.setSortOption(option)
+                                                isSortMenuExpanded = false
+                                            },
+                                            leadingIcon = {
+                                                if (sortOption == option) {
+                                                    Icon(imageVector = Icons.Default.Check, contentDescription = null)
+                                                }
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (tabMode == GalleryTabMode.ACTIVE_VAULT) {
+                                IconButton(
+                                    onClick = {
+                                        photoPickerLauncher.launch(
+                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                        )
+                                    },
+                                    modifier = Modifier.testTag("gallery_import_action")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.AddPhotoAlternate,
+                                        contentDescription = "Import Images",
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                        }
+                    )
+
+                    // Tab Selector Row: Vault vs Secure Trash
+                    SecondaryTabRow(
+                        selectedTabIndex = tabMode.ordinal,
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.AddPhotoAlternate,
-                            contentDescription = "Import Images",
-                            tint = MaterialTheme.colorScheme.primary
+                        Tab(
+                            selected = tabMode == GalleryTabMode.ACTIVE_VAULT,
+                            onClick = { viewModel.setTabMode(GalleryTabMode.ACTIVE_VAULT) },
+                            text = { Text("Vault Gallery") },
+                            icon = { Icon(imageVector = Icons.Default.PhotoLibrary, contentDescription = null) },
+                            modifier = Modifier.testTag("tab_vault_gallery")
                         )
+                        Tab(
+                            selected = tabMode == GalleryTabMode.SECURE_TRASH,
+                            onClick = { viewModel.setTabMode(GalleryTabMode.SECURE_TRASH) },
+                            text = { Text("Secure Trash") },
+                            icon = { Icon(imageVector = Icons.Default.DeleteSweep, contentDescription = null) },
+                            modifier = Modifier.testTag("tab_secure_trash")
+                        )
+                    }
+
+                    // Filter Chips Bar
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilterOption.values().forEach { option ->
+                            FilterChip(
+                                selected = filterOption == option,
+                                onClick = { viewModel.setFilterOption(option) },
+                                label = { Text(option.label) },
+                                leadingIcon = if (filterOption == option) {
+                                    { Icon(imageVector = Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                                } else null,
+                                modifier = Modifier.testTag("filter_chip_${option.name}")
+                            )
+                        }
                     }
                 }
-            )
+            }
         },
         floatingActionButton = {
-            FloatingActionButton(
-                onClick = {
-                    photoPickerLauncher.launch(
-                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+            if (!isSelectionMode && tabMode == GalleryTabMode.ACTIVE_VAULT) {
+                FloatingActionButton(
+                    onClick = {
+                        photoPickerLauncher.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        )
+                    },
+                    modifier = Modifier.testTag("gallery_add_fab"),
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Add,
+                        contentDescription = "Import Images"
                     )
-                },
-                modifier = Modifier.testTag("gallery_add_fab"),
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Add,
-                    contentDescription = "Import Images"
-                )
+                }
             }
         },
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) }
@@ -121,228 +352,248 @@ fun ImageGalleryScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            when (val state = galleryState) {
-                is ImageGalleryState.Loading -> {
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center
+            Column(modifier = Modifier.fillMaxSize()) {
+                // Bulk Progress Indicator Bar
+                bulkProgress?.let { (progressText, fraction) ->
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            CircularProgressIndicator(
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.testTag("gallery_loading_indicator")
-                            )
-                            Spacer(modifier = Modifier.height(16.dp))
+                        Column(modifier = Modifier.padding(12.dp)) {
                             Text(
-                                text = "Loading encrypted image catalog...",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                text = progressText,
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            LinearProgressIndicator(
+                                progress = { fraction },
+                                modifier = Modifier.fillMaxWidth()
                             )
                         }
                     }
                 }
 
-                is ImageGalleryState.Empty -> {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(24.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
-                    ) {
+                when (val state = galleryState) {
+                    is ImageGalleryState.Loading -> {
                         Box(
-                            modifier = Modifier
-                                .size(96.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)),
+                            modifier = Modifier.fillMaxSize(),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.PhotoLibrary,
-                                contentDescription = "No Images",
-                                tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.8f),
-                                modifier = Modifier.size(48.dp)
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.height(20.dp))
-
-                        Text(
-                            text = "No Encrypted Images Stored",
-                            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.onBackground
-                        )
-
-                        Spacer(modifier = Modifier.height(8.dp))
-
-                        Text(
-                            text = "Import photos to protect them with hardware-backed AES-256 encryption.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = TextAlign.Center
-                        )
-
-                        Spacer(modifier = Modifier.height(24.dp))
-
-                        Button(
-                            onClick = {
-                                photoPickerLauncher.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                CircularProgressIndicator(
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.testTag("gallery_loading_indicator")
                                 )
-                            },
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.testTag("empty_import_button")
-                        ) {
-                            Icon(imageVector = Icons.Default.Upload, contentDescription = null)
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Import Images Now")
-                        }
-                    }
-                }
-
-                is ImageGalleryState.Error -> {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(24.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Error,
-                            contentDescription = "Error",
-                            tint = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.size(48.dp)
-                        )
-                        Spacer(modifier = Modifier.height(16.dp))
-                        Text(
-                            text = state.message,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.error,
-                            textAlign = TextAlign.Center
-                        )
-                        Spacer(modifier = Modifier.height(20.dp))
-                        Button(onClick = { viewModel.loadImages() }) {
-                            Text("Retry")
-                        }
-                    }
-                }
-
-                is ImageGalleryState.Success -> {
-                    Column(modifier = Modifier.fillMaxSize()) {
-                        // Import Progress Banner
-                        state.importProgress?.let { progress ->
-                            Surface(
-                                color = MaterialTheme.colorScheme.primaryContainer,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                                shape = RoundedCornerShape(12.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(12.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(20.dp),
-                                        strokeWidth = 2.dp,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer
-                                    )
-                                    Spacer(modifier = Modifier.width(12.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = "Importing ${progress.processedCount}/${progress.totalCount} images...",
-                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                            color = MaterialTheme.colorScheme.onPrimaryContainer
-                                        )
-                                        Text(
-                                            text = progress.currentFileName,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
-                                            maxLines = 1
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        // Last Import Summary Banner
-                        state.lastImportSummary?.let { summary ->
-                            Surface(
-                                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 4.dp),
-                                shape = RoundedCornerShape(12.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(12.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.CheckCircle,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.secondary,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(10.dp))
-                                    Text(
-                                        text = "Import Complete: ${summary.importedCount} added, ${summary.duplicateCount} duplicates, ${summary.corruptedCount} corrupted",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSecondaryContainer
-                                    )
-                                }
-                            }
-                        }
-
-                        // Header Summary Strip
-                        val totalBytes = remember(state.items) { state.items.sumOf { it.metadata.sizeBytes } }
-                        val formattedTotalSize = remember(totalBytes) {
-                            val mb = totalBytes / (1024.0 * 1024.0)
-                            String.format(Locale.US, "%.1f MB", mb)
-                        }
-
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 20.dp, vertical = 8.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "${state.items.size} Protected Images",
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant
-                            ) {
+                                Spacer(modifier = Modifier.height(16.dp))
                                 Text(
-                                    text = formattedTotalSize,
-                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    text = "Accessing encrypted storage...",
+                                    style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
+                    }
 
-                        // Responsive Adaptive Grid
-                        LazyVerticalGrid(
-                            columns = GridCells.Adaptive(minSize = 130.dp),
-                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 88.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
-                            modifier = Modifier.fillMaxSize()
+                    is ImageGalleryState.Empty -> {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
                         ) {
-                            items(
-                                items = state.items,
-                                key = { it.metadata.id }
-                            ) { item ->
-                                ImageCard(
-                                    item = item,
-                                    onClick = { viewModel.openImageViewer(item) }
+                            Box(
+                                modifier = Modifier
+                                    .size(96.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = if (tabMode == GalleryTabMode.SECURE_TRASH) Icons.Default.DeleteSweep else Icons.Default.PhotoLibrary,
+                                    contentDescription = "Empty",
+                                    tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.8f),
+                                    modifier = Modifier.size(48.dp)
                                 )
+                            }
+
+                            Spacer(modifier = Modifier.height(20.dp))
+
+                            Text(
+                                text = when {
+                                    searchQuery.isNotBlank() -> "No Search Results"
+                                    filterOption != FilterOption.ALL -> "No ${filterOption.label} Images"
+                                    tabMode == GalleryTabMode.SECURE_TRASH -> "Secure Trash is Empty"
+                                    else -> "No Encrypted Images Stored"
+                                },
+                                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onBackground
+                            )
+
+                            Spacer(modifier = Modifier.height(8.dp))
+
+                            Text(
+                                text = when {
+                                    searchQuery.isNotBlank() -> "No images matched '$searchQuery'. Try adjusting your search query or filters."
+                                    filterOption != FilterOption.ALL -> "No images match the '${filterOption.label}' metadata filter."
+                                    tabMode == GalleryTabMode.SECURE_TRASH -> "Items moved to Secure Trash will remain encrypted here until restored or deleted permanently."
+                                    else -> "Import photos to protect them with hardware-backed AES-256 encryption."
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
+                            )
+
+                            if (tabMode == GalleryTabMode.ACTIVE_VAULT && searchQuery.isBlank() && filterOption == FilterOption.ALL) {
+                                Spacer(modifier = Modifier.height(24.dp))
+                                Button(
+                                    onClick = {
+                                        photoPickerLauncher.launch(
+                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                        )
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.testTag("empty_import_button")
+                                ) {
+                                    Icon(imageVector = Icons.Default.Upload, contentDescription = null)
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("Import Images Now")
+                                }
+                            }
+                        }
+                    }
+
+                    is ImageGalleryState.Error -> {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Error,
+                                contentDescription = "Error",
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(48.dp)
+                            )
+                            Spacer(modifier = Modifier.height(16.dp))
+                            Text(
+                                text = state.message,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.error,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    }
+
+                    is ImageGalleryState.Success -> {
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            // Import Progress Banner
+                            state.importProgress?.let { progress ->
+                                Surface(
+                                    color = MaterialTheme.colorScheme.primaryContainer,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                                    shape = RoundedCornerShape(12.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(20.dp),
+                                            strokeWidth = 2.dp,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                                        )
+                                        Spacer(modifier = Modifier.width(12.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Importing ${progress.processedCount}/${progress.totalCount} images...",
+                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                                            )
+                                            Text(
+                                                text = progress.currentFileName,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Header Summary Strip
+                            val totalBytes = remember(state.items) { state.items.sumOf { it.metadata.sizeBytes } }
+                            val formattedTotalSize = remember(totalBytes) {
+                                val mb = totalBytes / (1024.0 * 1024.0)
+                                String.format(Locale.US, "%.1f MB", mb)
+                            }
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 20.dp, vertical = 6.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "${state.filteredCount} Image${if (state.filteredCount != 1) "s" else ""}",
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant
+                                ) {
+                                    Text(
+                                        text = formattedTotalSize,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+
+                            // Grid View
+                            LazyVerticalGrid(
+                                columns = GridCells.Adaptive(minSize = 130.dp),
+                                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 88.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier.fillMaxSize()
+                            ) {
+                                items(
+                                    items = state.items,
+                                    key = { it.metadata.id }
+                                ) { item ->
+                                    val isSelected = selectedItemIds.contains(item.metadata.id)
+                                    ImageCard(
+                                        item = item,
+                                        thumbnailBitmap = thumbnailBitmaps[item.metadata.id],
+                                        isSelected = isSelected,
+                                        isSelectionMode = isSelectionMode,
+                                        onClick = {
+                                            if (isSelectionMode) {
+                                                viewModel.toggleItemSelection(item.metadata.id)
+                                            } else {
+                                                viewModel.openImageViewer(item)
+                                            }
+                                        },
+                                        onLongClick = {
+                                            if (!isSelectionMode) {
+                                                viewModel.toggleSelectionMode()
+                                            }
+                                            viewModel.toggleItemSelection(item.metadata.id)
+                                        },
+                                        onFavoriteClick = {
+                                            viewModel.toggleFavorite(item)
+                                        }
+                                    )
+                                }
                             }
                         }
                     }
@@ -356,10 +607,109 @@ fun ImageGalleryScreen(
                     decryptedBitmap = viewerDecryptedBitmap,
                     isLoading = viewerLoading,
                     errorMessage = viewerError,
+                    integrityCheckState = integrityCheckState,
+                    onVerifyIntegrity = { id -> viewModel.verifyImageIntegrity(id) },
                     onClose = { viewModel.closeImageViewer() },
                     onNavigateNext = { viewModel.navigateNext() },
                     onNavigatePrevious = { viewModel.navigatePrevious() }
                 )
+            }
+
+            // Confirmation Dialogs
+            confirmationDialog?.let { dialog ->
+                when (dialog) {
+                    is ConfirmationDialogType.MoveToTrash -> {
+                        AlertDialog(
+                            onDismissRequest = { viewModel.dismissConfirmationDialog() },
+                            title = {
+                                Text(
+                                    text = if (dialog.items.size == 1) "Move to Secure Trash?" else "Move ${dialog.items.size} Images to Secure Trash?"
+                                )
+                            },
+                            text = {
+                                Text("This image will remain encrypted and can be restored later.")
+                            },
+                            confirmButton = {
+                                Button(
+                                    onClick = { viewModel.confirmMoveToTrash(dialog.items) },
+                                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                                    modifier = Modifier.testTag("dialog_confirm_trash_button")
+                                ) {
+                                    Text("Move")
+                                }
+                            },
+                            dismissButton = {
+                                TextButton(
+                                    onClick = { viewModel.dismissConfirmationDialog() },
+                                    modifier = Modifier.testTag("dialog_cancel_trash_button")
+                                ) {
+                                    Text("Cancel")
+                                }
+                            }
+                        )
+                    }
+
+                    is ConfirmationDialogType.PermanentDelete -> {
+                        AlertDialog(
+                            onDismissRequest = { viewModel.dismissConfirmationDialog() },
+                            title = {
+                                Text(
+                                    text = if (dialog.items.size == 1) "Permanently Delete?" else "Permanently Delete ${dialog.items.size} Images?"
+                                )
+                            },
+                            text = {
+                                Text("This action cannot be undone. Encrypted payload and metadata will be permanently destroyed.")
+                            },
+                            confirmButton = {
+                                Button(
+                                    onClick = { viewModel.confirmPermanentDelete(dialog.items) },
+                                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                                    modifier = Modifier.testTag("dialog_confirm_delete_button")
+                                ) {
+                                    Text("Delete")
+                                }
+                            },
+                            dismissButton = {
+                                TextButton(
+                                    onClick = { viewModel.dismissConfirmationDialog() },
+                                    modifier = Modifier.testTag("dialog_cancel_delete_button")
+                                ) {
+                                    Text("Cancel")
+                                }
+                            }
+                        )
+                    }
+
+                    is ConfirmationDialogType.Restore -> {
+                        AlertDialog(
+                            onDismissRequest = { viewModel.dismissConfirmationDialog() },
+                            title = {
+                                Text(
+                                    text = if (dialog.items.size == 1) "Restore Image?" else "Restore ${dialog.items.size} Images?"
+                                )
+                            },
+                            text = {
+                                Text("This image will be moved back into your active Encrypted Vault.")
+                            },
+                            confirmButton = {
+                                Button(
+                                    onClick = { viewModel.confirmRestore(dialog.items) },
+                                    modifier = Modifier.testTag("dialog_confirm_restore_button")
+                                ) {
+                                    Text("Restore")
+                                }
+                            },
+                            dismissButton = {
+                                TextButton(
+                                    onClick = { viewModel.dismissConfirmationDialog() },
+                                    modifier = Modifier.testTag("dialog_cancel_restore_button")
+                                ) {
+                                    Text("Cancel")
+                                }
+                            }
+                        )
+                    }
+                }
             }
         }
     }

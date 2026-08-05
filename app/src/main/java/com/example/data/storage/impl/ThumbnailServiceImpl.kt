@@ -1,14 +1,21 @@
 package com.example.data.storage.impl
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import com.example.data.storage.contract.EncryptionService
 import com.example.data.storage.contract.ThumbnailService
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import java.io.File
 
 /**
- * Implementation of [ThumbnailService] managing thumbnail availability metadata references and thumbnail directory cache.
+ * Implementation of [ThumbnailService] managing encrypted thumbnail generation, storage, and retrieval.
  */
 class ThumbnailServiceImpl(
-    private val context: Context
+    private val context: Context,
+    private val encryptionService: EncryptionService = EncryptionServiceImpl()
 ) : ThumbnailService {
 
     private val thumbnailDir: File by lazy {
@@ -17,22 +24,107 @@ class ThumbnailServiceImpl(
         }
     }
 
+    override suspend fun generateAndStoreThumbnail(
+        itemId: String,
+        rawImageBytes: ByteArray
+    ): Result<Unit> {
+        return withContext(Dispatchers.IO) {
+            try {
+                // Decode bounds to calculate sample size
+                val options = BitmapFactory.Options().apply {
+                    inJustDecodeBounds = true
+                }
+                BitmapFactory.decodeByteArray(rawImageBytes, 0, rawImageBytes.size, options)
+
+                val maxDim = 256
+                var sampleSize = 1
+                while (options.outWidth / sampleSize > maxDim || options.outHeight / sampleSize > maxDim) {
+                    sampleSize *= 2
+                }
+
+                val decodeOptions = BitmapFactory.Options().apply {
+                    inSampleSize = sampleSize
+                }
+                val decodedBitmap = BitmapFactory.decodeByteArray(rawImageBytes, 0, rawImageBytes.size, decodeOptions)
+                    ?: return@withContext Result.failure(Exception("Failed to decode raw bitmap for thumbnail"))
+
+                // Scale down bitmap
+                val width = decodedBitmap.width
+                val height = decodedBitmap.height
+                val aspect = if (width > 0) height.toFloat() / width.toFloat() else 1f
+                val targetW = if (width >= height) maxDim else (maxDim / aspect).toInt().coerceAtLeast(1)
+                val targetH = if (width >= height) (maxDim * aspect).toInt().coerceAtLeast(1) else maxDim
+
+                val scaledBitmap = Bitmap.createScaledBitmap(decodedBitmap, targetW, targetH, true)
+                if (scaledBitmap != decodedBitmap) {
+                    decodedBitmap.recycle()
+                }
+
+                // Compress bitmap to JPEG stream
+                val stream = ByteArrayOutputStream()
+                scaledBitmap.compress(Bitmap.CompressFormat.JPEG, 80, stream)
+                scaledBitmap.recycle()
+                val thumbBytes = stream.toByteArray()
+
+                // Encrypt thumbnail payload using existing EncryptionService
+                val encryptResult = encryptionService.encrypt(thumbBytes)
+                thumbBytes.fill(0) // Zero memory buffer immediately
+
+                val encryptedBytes = encryptResult.getOrElse {
+                    return@withContext Result.failure(it)
+                }
+
+                // Store encrypted thumbnail payload
+                val thumbFile = File(thumbnailDir, "$itemId.thumb.enc")
+                thumbFile.writeBytes(encryptedBytes)
+
+                Result.success(Unit)
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
+    }
+
+    override suspend fun getDecryptedThumbnailBitmap(itemId: String): Result<Bitmap?> {
+        return withContext(Dispatchers.IO) {
+            try {
+                val thumbFile = File(thumbnailDir, "$itemId.thumb.enc")
+                if (!thumbFile.exists()) {
+                    return@withContext Result.success(null)
+                }
+
+                val encryptedBytes = thumbFile.readBytes()
+                val decryptResult = encryptionService.decrypt(encryptedBytes)
+                val decryptedBytes = decryptResult.getOrElse {
+                    return@withContext Result.failure(it)
+                }
+
+                val bitmap = BitmapFactory.decodeByteArray(decryptedBytes, 0, decryptedBytes.size)
+                decryptedBytes.fill(0) // Zero memory buffer immediately after bitmap creation
+
+                Result.success(bitmap)
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
+    }
+
     override suspend fun getThumbnailPath(itemId: String): Result<String?> {
-        val thumbFile = File(thumbnailDir, "$itemId.thumb")
+        val thumbFile = File(thumbnailDir, "$itemId.thumb.enc")
         return if (thumbFile.exists()) {
-            Result.success(thumbFile.absolutePath)
+            Result.success("vault://thumbnails/$itemId.thumb.enc")
         } else {
             Result.success(null)
         }
     }
 
     override suspend fun hasThumbnail(itemId: String): Boolean {
-        return File(thumbnailDir, "$itemId.thumb").exists()
+        return File(thumbnailDir, "$itemId.thumb.enc").exists()
     }
 
     override suspend fun invalidateThumbnail(itemId: String): Result<Unit> {
         return try {
-            val thumbFile = File(thumbnailDir, "$itemId.thumb")
+            val thumbFile = File(thumbnailDir, "$itemId.thumb.enc")
             if (thumbFile.exists()) thumbFile.delete()
             Result.success(Unit)
         } catch (e: Exception) {
