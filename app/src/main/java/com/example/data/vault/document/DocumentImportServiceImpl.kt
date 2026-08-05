@@ -48,7 +48,8 @@ class DocumentImportServiceImpl(
     private val integrityService: IntegrityService,
     private val vaultDao: VaultDao,
     private val auditLogService: AuditLogService? = null,
-    private val metadataExtractor: DocumentMetadataExtractor = DocumentMetadataExtractor(context)
+    private val metadataExtractor: DocumentMetadataExtractor = DocumentMetadataExtractor(context),
+    private val thumbnailService: com.example.data.storage.contract.ThumbnailService = com.example.data.storage.impl.ThumbnailServiceImpl(context, encryptionService)
 ) : DocumentImportService {
 
     override fun importDocumentUri(uri: Uri, customTitle: String?): Flow<DocumentImportState> = flow {
@@ -119,9 +120,22 @@ class DocumentImportServiceImpl(
             // Non-blocking fallback if duplicate query fails
         }
 
-        // Step 5: Encrypt raw payload & zero-memory wipe
+        // Step 5: Encrypt raw payload & generate PDF preview thumbnail
         emit(DocumentImportState.Encrypting)
         val itemId = UUID.randomUUID().toString()
+
+        var hasPdfThumbnail = false
+        if (metadata.documentType == com.example.data.model.DocumentType.PDF) {
+            val thumbRes = thumbnailService.generatePdfThumbnail(itemId, rawBytes)
+            if (thumbRes.isSuccess) {
+                hasPdfThumbnail = true
+                auditLogService?.logEvent(
+                    eventType = AuditEventType.PDF_PREVIEW_GENERATED,
+                    description = "Generated encrypted PDF preview thumbnail for $itemId",
+                    severity = AuditLogSeverity.INFO
+                )
+            }
+        }
 
         val encryptResult = encryptionService.encrypt(rawBytes)
 
@@ -158,7 +172,8 @@ class DocumentImportServiceImpl(
             checksum = checksum,
             checksumAlgorithm = "SHA-256",
             securityProfileVersion = encryptionService.getSecurityProfileVersion(),
-            status = VaultItemStatus.ACTIVE
+            status = VaultItemStatus.ACTIVE,
+            hasThumbnail = hasPdfThumbnail
         )
 
         val docPayload = VaultItemPayload.Document(

@@ -12,6 +12,7 @@ import com.example.data.model.DocumentType
 import com.example.data.model.VaultCategoryType
 import com.example.data.model.VaultItemPayload
 import com.example.data.model.VaultItemStatus
+import com.example.data.model.VaultTag
 import com.example.data.storage.contract.AuditLogService
 import com.example.data.storage.contract.EncryptionService
 import com.example.data.storage.contract.ExportService
@@ -76,6 +77,21 @@ enum class DocumentConfirmationType {
     RESTORE
 }
 
+data class DocumentVaultStatistics(
+    val totalCount: Int,
+    val totalSizeBytes: Long,
+    val pdfCount: Int,
+    val officeCount: Int,
+    val textCount: Int,
+    val archiveCount: Int,
+    val apkCount: Int,
+    val favoritesCount: Int,
+    val pinnedCount: Int,
+    val recentlyAddedCount: Int,
+    val largestDocuments: List<VaultItemPayload.Document>,
+    val averageSizeBytes: Long
+)
+
 class DocumentVaultViewModel(
     val documentImportService: DocumentImportService,
     val storageRepository: StorageRepository,
@@ -101,6 +117,9 @@ class DocumentVaultViewModel(
     private val _filterOption = MutableStateFlow(DocumentFilterOption.ALL)
     val filterOption: StateFlow<DocumentFilterOption> = _filterOption.asStateFlow()
 
+    private val _selectedCollectionFilter = MutableStateFlow<String?>(null)
+    val selectedCollectionFilter: StateFlow<String?> = _selectedCollectionFilter.asStateFlow()
+
     private val _selectedItemIds = MutableStateFlow<Set<String>>(emptySet())
     val selectedItemIds: StateFlow<Set<String>> = _selectedItemIds.asStateFlow()
 
@@ -112,6 +131,9 @@ class DocumentVaultViewModel(
 
     private val _isGridView = MutableStateFlow(false)
     val isGridView: StateFlow<Boolean> = _isGridView.asStateFlow()
+
+    private val _isStatisticsVisible = MutableStateFlow(false)
+    val isStatisticsVisible: StateFlow<Boolean> = _isStatisticsVisible.asStateFlow()
 
     // Active Viewing Session State
     private val _activeViewingItem = MutableStateFlow<VaultItemPayload.Document?>(null)
@@ -147,25 +169,71 @@ class DocumentVaultViewModel(
         .map { list -> list.filter { it.metadata.status == VaultItemStatus.TRASHED } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val documentStatistics: StateFlow<DocumentVaultStatistics> = activeDocuments.map { list ->
+        val now = System.currentTimeMillis()
+        val sevenDaysMs = 7 * 24 * 60 * 60 * 1000L
+        val totalSize = list.sumOf { it.metadata.sizeBytes }
+        DocumentVaultStatistics(
+            totalCount = list.size,
+            totalSizeBytes = totalSize,
+            pdfCount = list.count { it.documentType == DocumentType.PDF },
+            officeCount = list.count {
+                it.documentType in listOf(DocumentType.DOCX, DocumentType.DOC, DocumentType.XLSX, DocumentType.XLS, DocumentType.PPTX, DocumentType.PPT)
+            },
+            textCount = list.count {
+                it.documentType in listOf(DocumentType.TXT, DocumentType.CSV, DocumentType.HTML)
+            },
+            archiveCount = list.count {
+                it.documentType in listOf(DocumentType.ZIP, DocumentType.RAR, DocumentType.SEVEN_ZIP)
+            },
+            apkCount = list.count { it.documentType == DocumentType.APK },
+            favoritesCount = list.count { it.metadata.isFavorite },
+            pinnedCount = list.count { it.metadata.isPinned },
+            recentlyAddedCount = list.count { (now - it.metadata.createdAt) <= sevenDaysMs },
+            largestDocuments = list.sortedByDescending { it.metadata.sizeBytes }.take(3),
+            averageSizeBytes = if (list.isNotEmpty()) totalSize / list.size else 0L
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), DocumentVaultStatistics(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, emptyList(), 0))
+
+    val availableCollections: StateFlow<List<String>> = activeDocuments.map { list ->
+        val defaultCollections = listOf("Personal", "Work", "Finance", "Medical", "Education", "Travel", "Legal", "Certificates", "Archived", "Other")
+        val customCollections = list.map { it.documentCategory }.filter { it.isNotBlank() }
+        (defaultCollections + customCollections).distinct().sorted()
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), listOf("Personal", "Work", "Finance", "Medical", "Education", "Travel", "Legal", "Certificates", "Archived", "Other"))
+
     val filteredDocuments: StateFlow<List<VaultItemPayload.Document>> = combine(
         _allDocumentItems,
         _tabMode,
         _searchQuery,
         _sortOption,
-        _filterOption
-    ) { allItems, tab, query, sort, filter ->
+        _filterOption,
+        _selectedCollectionFilter
+    ) { args: Array<Any?> ->
+        @Suppress("UNCHECKED_CAST")
+        val allItems = args[0] as List<VaultItemPayload.Document>
+        val tab = args[1] as DocumentTabMode
+        val query = args[2] as String
+        val sort = args[3] as DocumentSortOption
+        val filter = args[4] as DocumentFilterOption
+        val collectionFilter = args[5] as String?
+
         val source = if (tab == DocumentTabMode.ACTIVE_VAULT) {
             allItems.filter { it.metadata.status == VaultItemStatus.ACTIVE }
         } else {
             allItems.filter { it.metadata.status == VaultItemStatus.TRASHED }
         }
 
-        // Search Filter (Metadata-Only)
-        var list = if (query.isBlank()) {
+        // Collection Filter
+        var list = if (collectionFilter.isNullOrBlank()) {
             source
         } else {
+            source.filter { it.documentCategory.equals(collectionFilter, ignoreCase = true) }
+        }
+
+        // Search Filter (Metadata-Only)
+        if (query.isNotBlank()) {
             val q = query.lowercase().trim()
-            source.filter { doc ->
+            list = list.filter { doc ->
                 doc.metadata.displayName.lowercase().contains(q) ||
                 doc.extension.lowercase().contains(q) ||
                 doc.documentCategory.lowercase().contains(q) ||
@@ -203,18 +271,25 @@ class DocumentVaultViewModel(
             DocumentFilterOption.RECENTLY_IMPORTED -> list.filter { (now - it.metadata.createdAt) <= sevenDaysMs }
         }
 
-        // Sorting
-        when (sort) {
-            DocumentSortOption.NEWEST -> list.sortedByDescending { it.metadata.modifiedAt }
-            DocumentSortOption.OLDEST -> list.sortedBy { it.metadata.modifiedAt }
-            DocumentSortOption.NAME_AZ -> list.sortedBy { it.metadata.displayName.lowercase() }
-            DocumentSortOption.NAME_ZA -> list.sortedByDescending { it.metadata.displayName.lowercase() }
-            DocumentSortOption.SIZE -> list.sortedByDescending { it.metadata.sizeBytes }
-            DocumentSortOption.EXTENSION -> list.sortedBy { it.extension.lowercase() }
-            DocumentSortOption.FAVORITES -> list.sortedWith(
-                compareByDescending<VaultItemPayload.Document> { it.metadata.isFavorite }
-                    .thenByDescending { it.metadata.modifiedAt }
+        // Sorting: In active vault, pinned items ALWAYS stay at top
+        val comparator: Comparator<VaultItemPayload.Document> = when (sort) {
+            DocumentSortOption.NEWEST -> compareByDescending { it.metadata.modifiedAt }
+            DocumentSortOption.OLDEST -> compareBy { it.metadata.modifiedAt }
+            DocumentSortOption.NAME_AZ -> compareBy { it.metadata.displayName.lowercase() }
+            DocumentSortOption.NAME_ZA -> compareByDescending { it.metadata.displayName.lowercase() }
+            DocumentSortOption.SIZE -> compareByDescending { it.metadata.sizeBytes }
+            DocumentSortOption.EXTENSION -> compareBy { it.extension.lowercase() }
+            DocumentSortOption.FAVORITES -> compareByDescending<VaultItemPayload.Document> { it.metadata.isFavorite }
+                .thenByDescending { it.metadata.modifiedAt }
+        }
+
+        if (tab == DocumentTabMode.ACTIVE_VAULT) {
+            list.sortedWith(
+                compareByDescending<VaultItemPayload.Document> { it.metadata.isPinned }
+                    .then(comparator)
             )
+        } else {
+            list.sortedWith(comparator)
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
@@ -235,8 +310,27 @@ class DocumentVaultViewModel(
         _filterOption.value = option
     }
 
+    fun setCollectionFilter(collectionName: String?) {
+        _selectedCollectionFilter.value = collectionName
+    }
+
     fun toggleGridView(isGrid: Boolean) {
         _isGridView.value = isGrid
+    }
+
+    fun showStatisticsDialog() {
+        _isStatisticsVisible.value = true
+        viewModelScope.launch(Dispatchers.IO) {
+            auditLogService?.logEvent(
+                eventType = AuditEventType.DOCUMENT_STATISTICS_VIEWED,
+                description = "Opened Document Vault Statistics Dashboard",
+                severity = AuditLogSeverity.INFO
+            )
+        }
+    }
+
+    fun hideStatisticsDialog() {
+        _isStatisticsVisible.value = false
     }
 
     fun toggleSelection(itemId: String) {
@@ -264,6 +358,138 @@ class DocumentVaultViewModel(
                 description = "Toggled favorite for document: ${payload.metadata.displayName}",
                 severity = AuditLogSeverity.INFO
             )
+        }
+    }
+
+    fun togglePin(payload: VaultItemPayload.Document) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val isPinnedNow = !payload.metadata.isPinned
+            val updatedMetadata = payload.metadata.copy(isPinned = isPinnedNow)
+            metadataService.saveMetadata(updatedMetadata)
+            auditLogService?.logEvent(
+                eventType = if (isPinnedNow) AuditEventType.DOCUMENT_PINNED else AuditEventType.DOCUMENT_UNPINNED,
+                description = if (isPinnedNow) "Pinned document: ${payload.metadata.displayName}" else "Unpinned document: ${payload.metadata.displayName}",
+                severity = AuditLogSeverity.INFO
+            )
+        }
+    }
+
+    fun updateDocumentCollection(payload: VaultItemPayload.Document, newCollection: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val updatedPayload = payload.copy(documentCategory = newCollection)
+            (metadataService as MetadataServiceImpl).saveMetadataWithPayload(updatedPayload)
+            auditLogService?.logEvent(
+                eventType = AuditEventType.DOCUMENT_COLLECTION_CHANGED,
+                description = "Updated document collection to '$newCollection' for: ${payload.metadata.displayName}",
+                severity = AuditLogSeverity.INFO
+            )
+        }
+    }
+
+    fun addDocumentLabel(payload: VaultItemPayload.Document, labelName: String, colorHex: String = "#3B82F6") {
+        if (labelName.isBlank()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val currentTags = payload.metadata.tags.toMutableList()
+            if (currentTags.none { it.name.equals(labelName, ignoreCase = true) }) {
+                currentTags.add(VaultTag(name = labelName.trim(), colorHex = colorHex))
+                val updatedMetadata = payload.metadata.copy(tags = currentTags)
+                metadataService.saveMetadata(updatedMetadata)
+                auditLogService?.logEvent(
+                    eventType = AuditEventType.DOCUMENT_LABEL_ADDED,
+                    description = "Added label '$labelName' to document: ${payload.metadata.displayName}",
+                    severity = AuditLogSeverity.INFO
+                )
+            }
+        }
+    }
+
+    fun removeDocumentLabel(payload: VaultItemPayload.Document, labelId: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val updatedTags = payload.metadata.tags.filterNot { it.id == labelId }
+            val updatedMetadata = payload.metadata.copy(tags = updatedTags)
+            metadataService.saveMetadata(updatedMetadata)
+            auditLogService?.logEvent(
+                eventType = AuditEventType.DOCUMENT_LABEL_REMOVED,
+                description = "Removed label from document: ${payload.metadata.displayName}",
+                severity = AuditLogSeverity.INFO
+            )
+        }
+    }
+
+    // Bulk Operations
+    fun bulkPinSelected(pin: Boolean) {
+        val selected = _selectedItemIds.value
+        if (selected.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val docs = activeDocuments.value.filter { selected.contains(it.metadata.id) }
+            docs.forEach { payload ->
+                val updatedMeta = payload.metadata.copy(isPinned = pin)
+                metadataService.saveMetadata(updatedMeta)
+            }
+            auditLogService?.logEvent(
+                eventType = if (pin) AuditEventType.DOCUMENT_PINNED else AuditEventType.DOCUMENT_UNPINNED,
+                description = "Bulk ${if (pin) "pinned" else "unpinned"} ${docs.size} document(s)",
+                severity = AuditLogSeverity.INFO
+            )
+            clearSelection()
+        }
+    }
+
+    fun bulkFavoriteSelected(favorite: Boolean) {
+        val selected = _selectedItemIds.value
+        if (selected.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val docs = activeDocuments.value.filter { selected.contains(it.metadata.id) }
+            docs.forEach { payload ->
+                val updatedMeta = payload.metadata.copy(isFavorite = favorite)
+                metadataService.saveMetadata(updatedMeta)
+            }
+            auditLogService?.logEvent(
+                eventType = AuditEventType.DOCUMENT_FAVORITED,
+                description = "Bulk ${if (favorite) "favorited" else "unfavorited"} ${docs.size} document(s)",
+                severity = AuditLogSeverity.INFO
+            )
+            clearSelection()
+        }
+    }
+
+    fun bulkSetCollectionSelected(collectionName: String) {
+        val selected = _selectedItemIds.value
+        if (selected.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val docs = activeDocuments.value.filter { selected.contains(it.metadata.id) }
+            docs.forEach { payload ->
+                val updated = payload.copy(documentCategory = collectionName)
+                (metadataService as MetadataServiceImpl).saveMetadataWithPayload(updated)
+            }
+            auditLogService?.logEvent(
+                eventType = AuditEventType.DOCUMENT_COLLECTION_CHANGED,
+                description = "Bulk updated collection to '$collectionName' for ${docs.size} document(s)",
+                severity = AuditLogSeverity.INFO
+            )
+            clearSelection()
+        }
+    }
+
+    fun bulkAddLabelSelected(labelName: String, colorHex: String = "#3B82F6") {
+        val selected = _selectedItemIds.value
+        if (selected.isEmpty() || labelName.isBlank()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val docs = activeDocuments.value.filter { selected.contains(it.metadata.id) }
+            docs.forEach { payload ->
+                val currentTags = payload.metadata.tags.toMutableList()
+                if (currentTags.none { it.name.equals(labelName, ignoreCase = true) }) {
+                    currentTags.add(VaultTag(name = labelName.trim(), colorHex = colorHex))
+                    val updatedMeta = payload.metadata.copy(tags = currentTags)
+                    metadataService.saveMetadata(updatedMeta)
+                }
+            }
+            auditLogService?.logEvent(
+                eventType = AuditEventType.DOCUMENT_LABEL_ADDED,
+                description = "Bulk added label '$labelName' to ${docs.size} document(s)",
+                severity = AuditLogSeverity.INFO
+            )
+            clearSelection()
         }
     }
 

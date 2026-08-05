@@ -85,6 +85,55 @@ class ThumbnailServiceImpl(
         }
     }
 
+    override suspend fun generatePdfThumbnail(itemId: String, pdfBytes: ByteArray): Result<Unit> {
+        return withContext(Dispatchers.IO) {
+            var tempPdfFile: File? = null
+            var pdfRenderer: android.graphics.pdf.PdfRenderer? = null
+            var pfd: android.os.ParcelFileDescriptor? = null
+            var bitmap: Bitmap? = null
+            try {
+                tempPdfFile = File.createTempFile("pdf_thumb_$itemId", ".pdf", context.cacheDir)
+                tempPdfFile.writeBytes(pdfBytes)
+                pfd = android.os.ParcelFileDescriptor.open(tempPdfFile, android.os.ParcelFileDescriptor.MODE_READ_ONLY)
+                pdfRenderer = android.graphics.pdf.PdfRenderer(pfd)
+                if (pdfRenderer.pageCount > 0) {
+                    val page = pdfRenderer.openPage(0)
+                    val width = page.width
+                    val height = page.height
+                    val maxDim = 256
+                    val aspect = if (width > 0) height.toFloat() / width.toFloat() else 1f
+                    val targetW = if (width >= height) maxDim else (maxDim / aspect).toInt().coerceAtLeast(1)
+                    val targetH = if (width >= height) (maxDim * aspect).toInt().coerceAtLeast(1) else maxDim
+
+                    bitmap = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
+                    page.render(bitmap, null, null, android.graphics.pdf.PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                    page.close()
+
+                    val stream = ByteArrayOutputStream()
+                    bitmap.compress(Bitmap.CompressFormat.JPEG, 80, stream)
+                    val thumbBytes = stream.toByteArray()
+
+                    val encryptResult = encryptionService.encrypt(thumbBytes)
+                    thumbBytes.fill(0)
+                    val encryptedBytes = encryptResult.getOrThrow()
+
+                    val thumbFile = File(thumbnailDir, "$itemId.thumb.enc")
+                    thumbFile.writeBytes(encryptedBytes)
+                    Result.success(Unit)
+                } else {
+                    Result.failure(Exception("PDF has no pages"))
+                }
+            } catch (e: Exception) {
+                Result.failure(e)
+            } finally {
+                bitmap?.recycle()
+                pdfRenderer?.close()
+                pfd?.close()
+                tempPdfFile?.delete()
+            }
+        }
+    }
+
     override suspend fun getDecryptedThumbnailBitmap(itemId: String): Result<Bitmap?> {
         return withContext(Dispatchers.IO) {
             try {

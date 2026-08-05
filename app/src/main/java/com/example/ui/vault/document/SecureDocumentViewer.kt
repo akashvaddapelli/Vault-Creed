@@ -51,6 +51,19 @@ import java.util.Date
 import java.util.Locale
 import java.util.zip.ZipInputStream
 
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.material.icons.filled.ZoomIn
+import androidx.compose.material.icons.filled.ZoomOut
+import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.ChevronLeft
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Numbers
+
 /**
  * Production Secure Document Viewer Component.
  *
@@ -270,6 +283,11 @@ private fun PdfRendererView(bytes: ByteArray) {
     val context = LocalContext.current
     val pageBitmaps = remember(bytes) { mutableStateListOf<Bitmap>() }
     var pdfError by remember { mutableStateOf<String?>(null) }
+    var currentPage by remember { mutableIntStateOf(0) }
+    var scale by remember { mutableFloatStateOf(1f) }
+    var offsetX by remember { mutableFloatStateOf(0f) }
+    var offsetY by remember { mutableFloatStateOf(0f) }
+    var showJumpDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(bytes) {
         withContext(Dispatchers.IO) {
@@ -300,10 +318,11 @@ private fun PdfRendererView(bytes: ByteArray) {
                 withContext(Dispatchers.Main) {
                     pageBitmaps.clear()
                     pageBitmaps.addAll(renderedList)
+                    currentPage = 0
                 }
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) {
-                    pdfError = "Failed to render PDF: ${e.localizedMessage}"
+                    pdfError = "Failed to render PDF stream: ${e.localizedMessage}"
                 }
             }
         }
@@ -318,37 +337,161 @@ private fun PdfRendererView(bytes: ByteArray) {
             CircularProgressIndicator()
         }
     } else {
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            itemsIndexed(pageBitmaps) { index, bmp ->
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Image(
-                            bitmap = bmp.asImageBitmap(),
-                            contentDescription = "PDF Page ${index + 1}",
-                            modifier = Modifier.fillMaxWidth()
+        Column(modifier = Modifier.fillMaxSize()) {
+            // PDF Page Display with Pinch-to-Zoom & Pan
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .clipToBounds()
+                    .background(Color.DarkGray)
+                    .pointerInput(Unit) {
+                        detectTransformGestures { _, pan, zoom, _ ->
+                            scale = (scale * zoom).coerceIn(1f, 4f)
+                            if (scale > 1f) {
+                                offsetX += pan.x
+                                offsetY += pan.y
+                            } else {
+                                offsetX = 0f
+                                offsetY = 0f
+                            }
+                        }
+                    }
+                    .pointerInput(Unit) {
+                        detectTapGestures(
+                            onDoubleTap = {
+                                if (scale > 1f) {
+                                    scale = 1f
+                                    offsetX = 0f
+                                    offsetY = 0f
+                                } else {
+                                    scale = 2.5f
+                                }
+                            }
                         )
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                if (currentPage in pageBitmaps.indices) {
+                    Image(
+                        bitmap = pageBitmaps[currentPage].asImageBitmap(),
+                        contentDescription = "PDF Page ${currentPage + 1}",
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer(
+                                scaleX = scale,
+                                scaleY = scale,
+                                translationX = offsetX,
+                                translationY = offsetY
+                            )
+                    )
+                }
+            }
+
+            // Interactive Bottom Navigation & Zoom Bar
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                tonalElevation = 4.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            onClick = { if (currentPage > 0) currentPage-- },
+                            enabled = currentPage > 0
+                        ) {
+                            Icon(imageVector = Icons.Default.ChevronLeft, contentDescription = "Previous Page")
+                        }
+
                         Surface(
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            modifier = Modifier.fillMaxWidth()
+                            onClick = { showJumpDialog = true },
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            modifier = Modifier.padding(horizontal = 4.dp)
                         ) {
                             Text(
-                                text = "Page ${index + 1} of ${pageBitmaps.size}",
-                                style = MaterialTheme.typography.labelSmall,
-                                modifier = Modifier.padding(vertical = 4.dp, horizontal = 8.dp),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                text = "Page ${currentPage + 1} of ${pageBitmaps.size}",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                             )
+                        }
+
+                        IconButton(
+                            onClick = { if (currentPage < pageBitmaps.size - 1) currentPage++ },
+                            enabled = currentPage < pageBitmaps.size - 1
+                        ) {
+                            Icon(imageVector = Icons.Default.ChevronRight, contentDescription = "Next Page")
+                        }
+                    }
+
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = {
+                            scale = (scale - 0.5f).coerceAtLeast(1f)
+                            if (scale == 1f) { offsetX = 0f; offsetY = 0f }
+                        }) {
+                            Icon(imageVector = Icons.Default.ZoomOut, contentDescription = "Zoom Out")
+                        }
+                        Text(
+                            text = "${(scale * 100).toInt()}%",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        IconButton(onClick = { scale = (scale + 0.5f).coerceAtMost(4f) }) {
+                            Icon(imageVector = Icons.Default.ZoomIn, contentDescription = "Zoom In")
+                        }
+                        IconButton(onClick = {
+                            scale = 1f
+                            offsetX = 0f
+                            offsetY = 0f
+                        }) {
+                            Icon(imageVector = Icons.Default.RestartAlt, contentDescription = "Reset Zoom")
                         }
                     }
                 }
             }
         }
+    }
+
+    // Jump to Page Dialog
+    if (showJumpDialog) {
+        var pageInput by remember { mutableStateOf((currentPage + 1).toString()) }
+        AlertDialog(
+            onDismissRequest = { showJumpDialog = false },
+            title = { Text("Jump to Page") },
+            text = {
+                OutlinedTextField(
+                    value = pageInput,
+                    onValueChange = { pageInput = it },
+                    label = { Text("Enter page number (1 - ${pageBitmaps.size})") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val target = pageInput.toIntOrNull()
+                        if (target != null && target in 1..pageBitmaps.size) {
+                            currentPage = target - 1
+                        }
+                        showJumpDialog = false
+                    }
+                ) {
+                    Text("Go")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showJumpDialog = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 }
 
@@ -385,83 +528,162 @@ private fun TextRendererView(textContent: String, isCode: Boolean) {
     }
 }
 
+private data class ArchiveEntryDetail(
+    val name: String,
+    val isDirectory: Boolean,
+    val uncompressedSize: Long,
+    val compressedSize: Long
+)
+
 @Composable
 private fun ArchiveInfoView(
     payload: VaultItemPayload.Document,
     bytes: ByteArray,
     onExportRequested: () -> Unit
 ) {
-    val archiveEntries = remember(bytes) {
-        val entryList = mutableListOf<String>()
+    val archiveDetails = remember(bytes) {
+        val entryList = mutableListOf<ArchiveEntryDetail>()
+        var totalUncompressed = 0L
+        var totalCompressed = 0L
         try {
             ZipInputStream(ByteArrayInputStream(bytes)).use { zis ->
                 var entry = zis.nextEntry
-                while (entry != null && entryList.size < 50) {
-                    entryList.add(entry.name)
+                while (entry != null && entryList.size < 200) {
+                    val uncomp = if (entry.size >= 0) entry.size else 0L
+                    val comp = if (entry.compressedSize >= 0) entry.compressedSize else 0L
+                    totalUncompressed += uncomp
+                    totalCompressed += comp
+                    entryList.add(
+                        ArchiveEntryDetail(
+                            name = entry.name,
+                            isDirectory = entry.isDirectory,
+                            uncompressedSize = uncomp,
+                            compressedSize = comp
+                        )
+                    )
                     entry = zis.nextEntry
                 }
             }
         } catch (_: Exception) {}
-        entryList
+        Pair(entryList, Pair(totalUncompressed, totalCompressed))
     }
+
+    val entries = archiveDetails.first
+    val totalUncompressed = archiveDetails.second.first
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(24.dp),
+            .padding(20.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Icon(
             imageVector = DocumentIcons.getDocumentIcon(payload.documentType),
             contentDescription = null,
             tint = DocumentIcons.getDocumentColor(payload.documentType),
-            modifier = Modifier.size(64.dp)
+            modifier = Modifier.size(56.dp)
         )
 
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(8.dp))
 
         Text(
             text = payload.metadata.displayName,
             style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.Bold
+            fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.Center
         )
 
         Text(
-            text = "Archive (${payload.extension.uppercase()}) • ${formatBytes(bytes.size.toLong())}",
+            text = "Encrypted Archive (${payload.extension.uppercase()}) • ${formatBytes(bytes.size.toLong())}",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
 
-        Spacer(modifier = Modifier.height(16.dp))
+        Spacer(modifier = Modifier.height(12.dp))
 
+        // Archive Overview Card
+        Card(
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(12.dp),
+                horizontalArrangement = Arrangement.SpaceAround
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("Total Items", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("${entries.size}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                }
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("Uncompressed", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(formatBytes(totalUncompressed), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        // Entry Tree List
         Surface(
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f),
             shape = RoundedCornerShape(12.dp),
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
         ) {
-            Column(modifier = Modifier.padding(16.dp)) {
+            Column(modifier = Modifier.padding(12.dp)) {
                 Text(
-                    text = "Archive Contents Preview (${archiveEntries.size} items listed):",
+                    text = "Archive Contents (${entries.size} entries inspected):",
                     fontWeight = FontWeight.Bold,
                     style = MaterialTheme.typography.labelLarge
                 )
                 Spacer(modifier = Modifier.height(8.dp))
                 LazyColumn(modifier = Modifier.fillMaxSize()) {
-                    itemsIndexed(archiveEntries) { _, entryName ->
-                        Text(
-                            text = "• $entryName",
-                            style = MaterialTheme.typography.bodySmall,
-                            fontFamily = FontFamily.Monospace,
-                            modifier = Modifier.padding(vertical = 2.dp)
-                        )
+                    itemsIndexed(entries) { _, entry ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 4.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = if (entry.isDirectory) Icons.Default.Folder else Icons.Default.InsertDriveFile,
+                                    contentDescription = null,
+                                    tint = if (entry.isDirectory) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = entry.name,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontFamily = FontFamily.Monospace,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (!entry.isDirectory && entry.uncompressedSize > 0) {
+                                Text(
+                                    text = formatBytes(entry.uncompressedSize),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Divider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
                     }
                 }
             }
         }
 
-        Spacer(modifier = Modifier.height(16.dp))
+        Spacer(modifier = Modifier.height(12.dp))
 
         Button(
             onClick = onExportRequested,
@@ -474,53 +696,97 @@ private fun ArchiveInfoView(
     }
 }
 
+private data class ApkMetadata(
+    val applicationLabel: String,
+    val packageName: String,
+    val versionName: String,
+    val versionCode: Long,
+    val minSdkVersion: Int,
+    val targetSdkVersion: Int,
+    val permissions: List<String>
+)
+
 @Composable
 private fun ApkInfoView(
     payload: VaultItemPayload.Document,
     bytes: ByteArray,
     onExportRequested: () -> Unit
 ) {
+    val context = LocalContext.current
     val item = payload.metadata
+
+    val apkDetails = remember(bytes) {
+        try {
+            val tempFile = File.createTempFile("apk_inspect_", ".apk", context.cacheDir)
+            FileOutputStream(tempFile).use { it.write(bytes) }
+            val pm = context.packageManager
+            val pkgInfo = pm.getPackageArchiveInfo(tempFile.absolutePath, android.content.pm.PackageManager.GET_PERMISSIONS)
+            tempFile.delete()
+            if (pkgInfo != null) {
+                val appInfo = pkgInfo.applicationInfo
+                val appLabel = appInfo?.let { pm.getApplicationLabel(it)?.toString() } ?: pkgInfo.packageName ?: "Android App"
+                val pkgName = pkgInfo.packageName ?: "Unknown"
+                val verName = pkgInfo.versionName ?: "1.0"
+                val verCode = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+                    pkgInfo.longVersionCode
+                } else {
+                    @Suppress("DEPRECATION")
+                    pkgInfo.versionCode.toLong()
+                }
+                val minSdk = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.N) {
+                    appInfo?.minSdkVersion ?: 21
+                } else 21
+                val targetSdk = appInfo?.targetSdkVersion ?: 33
+                val permissions = pkgInfo.requestedPermissions?.toList() ?: emptyList()
+                ApkMetadata(
+                    applicationLabel = appLabel,
+                    packageName = pkgName,
+                    versionName = verName,
+                    versionCode = verCode,
+                    minSdkVersion = minSdk,
+                    targetSdkVersion = targetSdk,
+                    permissions = permissions
+                )
+            } else null
+        } catch (_: Exception) { null }
+    }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
+            .padding(20.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Surface(
-            shape = RoundedCornerShape(24.dp),
+            shape = RoundedCornerShape(20.dp),
             color = Color(0xFF3DDC84).copy(alpha = 0.15f),
-            modifier = Modifier.size(96.dp)
+            modifier = Modifier.size(80.dp)
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(
                     imageVector = Icons.Default.Android,
                     contentDescription = null,
                     tint = Color(0xFF2E7D32),
-                    modifier = Modifier.size(56.dp)
+                    modifier = Modifier.size(48.dp)
                 )
             }
         }
 
-        Spacer(modifier = Modifier.height(20.dp))
+        Spacer(modifier = Modifier.height(12.dp))
 
         Text(
-            text = item.displayName,
+            text = apkDetails?.applicationLabel ?: item.displayName,
             style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
             textAlign = TextAlign.Center
         )
 
-        Spacer(modifier = Modifier.height(8.dp))
-
         Text(
-            text = "Android Package Archive (APK)",
+            text = apkDetails?.packageName ?: "Android Package (APK)",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
 
-        Spacer(modifier = Modifier.height(24.dp))
+        Spacer(modifier = Modifier.height(16.dp))
 
         Card(
             shape = RoundedCornerShape(12.dp),
@@ -528,15 +794,51 @@ private fun ApkInfoView(
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.padding(16.dp)) {
+                MetadataRow("Version", "${apkDetails?.versionName ?: "1.0"} (${apkDetails?.versionCode ?: 1})")
+                Divider(modifier = Modifier.padding(vertical = 6.dp))
+                MetadataRow("Target SDK", "Android ${apkDetails?.targetSdkVersion ?: 33}")
+                Divider(modifier = Modifier.padding(vertical = 6.dp))
+                MetadataRow("Min SDK", "Android ${apkDetails?.minSdkVersion ?: 21}")
+                Divider(modifier = Modifier.padding(vertical = 6.dp))
                 MetadataRow("File Size", formatBytes(bytes.size.toLong()))
-                Divider(modifier = Modifier.padding(vertical = 8.dp))
-                MetadataRow("Security Profile", "AES-256-GCM")
-                Divider(modifier = Modifier.padding(vertical = 8.dp))
-                MetadataRow("SHA-256 Digest", (item.checksum ?: "N/A").take(20) + "...")
+                Divider(modifier = Modifier.padding(vertical = 6.dp))
+                MetadataRow("Security Profile", "AES-256-GCM Encrypted")
             }
         }
 
-        Spacer(modifier = Modifier.height(24.dp))
+        if (apkDetails != null && apkDetails.permissions.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(12.dp))
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+            ) {
+                Column(modifier = Modifier.padding(12.dp)) {
+                    Text(
+                        text = "Requested Permissions (${apkDetails.permissions.size}):",
+                        fontWeight = FontWeight.Bold,
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    LazyColumn(modifier = Modifier.fillMaxSize()) {
+                        itemsIndexed(apkDetails.permissions) { _, perm ->
+                            Text(
+                                text = "• ${perm.substringAfterLast('.')}",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontFamily = FontFamily.Monospace,
+                                modifier = Modifier.padding(vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        } else {
+            Spacer(modifier = Modifier.weight(1f))
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
 
         Button(
             onClick = onExportRequested,

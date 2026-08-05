@@ -27,10 +27,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 
+import com.example.data.model.VaultItemPayload
+import com.example.ui.vault.document.DocumentVaultStatistics
+
 /**
  * Material 3 Document Vault Screen.
  * Provides SAF import launcher, metadata-only search, sorting, horizontal filter chips,
- * multi-selection operations, and secure PIN-protected zero-disk-trace viewer integration.
+ * collections selector, statistics dashboard, multi-selection operations, and secure PIN-protected zero-disk-trace viewer integration.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -44,6 +47,10 @@ fun DocumentVaultScreen(
     val searchQuery by viewModel.searchQuery.collectAsState()
     val sortOption by viewModel.sortOption.collectAsState()
     val filterOption by viewModel.filterOption.collectAsState()
+    val selectedCollectionFilter by viewModel.selectedCollectionFilter.collectAsState()
+    val availableCollections by viewModel.availableCollections.collectAsState()
+    val documentStatistics by viewModel.documentStatistics.collectAsState()
+    val isStatisticsVisible by viewModel.isStatisticsVisible.collectAsState()
     val selectedItemIds by viewModel.selectedItemIds.collectAsState()
     val isSelectionMode by viewModel.isSelectionMode.collectAsState()
     val isGridView by viewModel.isGridView.collectAsState()
@@ -59,6 +66,12 @@ fun DocumentVaultScreen(
 
     var isSearchActive by remember { mutableStateOf(false) }
     var isSortMenuExpanded by remember { mutableStateOf(false) }
+
+    // Dialog state for Collection & Labels
+    var collectionDialogTarget by remember { mutableStateOf<VaultItemPayload.Document?>(null) }
+    var isBulkCollectionDialogVisible by remember { mutableStateOf(false) }
+    var labelDialogTarget by remember { mutableStateOf<VaultItemPayload.Document?>(null) }
+    var isBulkLabelDialogVisible by remember { mutableStateOf(false) }
 
     // SAF Document Picker Launcher
     val safDocumentPicker = rememberLauncherForActivityResult(
@@ -123,6 +136,13 @@ fun DocumentVaultScreen(
                         ) {
                             Icon(imageVector = Icons.Default.Search, contentDescription = "Search Documents")
                         }
+                    }
+
+                    IconButton(
+                        onClick = { viewModel.showStatisticsDialog() },
+                        modifier = Modifier.testTag("document_stats_button")
+                    ) {
+                        Icon(imageVector = Icons.Default.Analytics, contentDescription = "Vault Statistics")
                     }
 
                     IconButton(
@@ -217,7 +237,7 @@ fun DocumentVaultScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
@@ -226,8 +246,32 @@ fun DocumentVaultScreen(
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSecondaryContainer
                         )
-                        Row {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
                             if (tabMode == DocumentTabMode.ACTIVE_VAULT) {
+                                IconButton(
+                                    onClick = { viewModel.bulkPinSelected(true) },
+                                    modifier = Modifier.testTag("document_bulk_pin_button")
+                                ) {
+                                    Icon(imageVector = Icons.Default.PushPin, contentDescription = "Bulk Pin")
+                                }
+                                IconButton(
+                                    onClick = { viewModel.bulkFavoriteSelected(true) },
+                                    modifier = Modifier.testTag("document_bulk_favorite_button")
+                                ) {
+                                    Icon(imageVector = Icons.Default.Favorite, contentDescription = "Bulk Favorite", tint = MaterialTheme.colorScheme.error)
+                                }
+                                IconButton(
+                                    onClick = { isBulkCollectionDialogVisible = true },
+                                    modifier = Modifier.testTag("document_bulk_collection_button")
+                                ) {
+                                    Icon(imageVector = Icons.Default.FolderSpecial, contentDescription = "Bulk Collection")
+                                }
+                                IconButton(
+                                    onClick = { isBulkLabelDialogVisible = true },
+                                    modifier = Modifier.testTag("document_bulk_label_button")
+                                ) {
+                                    Icon(imageVector = Icons.Default.Label, contentDescription = "Bulk Label")
+                                }
                                 IconButton(
                                     onClick = { viewModel.requestConfirmation(DocumentConfirmationType.MOVE_TO_TRASH) },
                                     modifier = Modifier.testTag("document_bulk_trash_button")
@@ -268,12 +312,42 @@ fun DocumentVaultScreen(
                 }
             }
 
+            // Collection Filter Bar
+            if (availableCollections.isNotEmpty() && tabMode == DocumentTabMode.ACTIVE_VAULT) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    FilterChip(
+                        selected = selectedCollectionFilter == null,
+                        onClick = { viewModel.setCollectionFilter(null) },
+                        label = { Text("All Collections") }
+                    )
+                    availableCollections.forEach { colName ->
+                        FilterChip(
+                            selected = selectedCollectionFilter.equals(colName, ignoreCase = true),
+                            onClick = {
+                                if (selectedCollectionFilter.equals(colName, ignoreCase = true)) {
+                                    viewModel.setCollectionFilter(null)
+                                } else {
+                                    viewModel.setCollectionFilter(colName)
+                                }
+                            },
+                            label = { Text(colName) }
+                        )
+                    }
+                }
+            }
+
             // Horizontal Filter Chips
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 DocumentFilterOption.values().forEach { filter ->
@@ -310,6 +384,9 @@ fun DocumentVaultScreen(
                                 onCardClicked = { viewModel.openDocumentViewer(payload) },
                                 onLongClicked = { viewModel.toggleSelection(payload.metadata.id) },
                                 onFavoriteToggled = { viewModel.toggleFavorite(payload) },
+                                onPinToggled = { viewModel.togglePin(payload) },
+                                onChangeCollectionRequested = { collectionDialogTarget = payload },
+                                onManageLabelsRequested = { labelDialogTarget = payload },
                                 onSelectionToggled = { viewModel.toggleSelection(payload.metadata.id) }
                             )
                         }
@@ -328,6 +405,9 @@ fun DocumentVaultScreen(
                                 onCardClicked = { viewModel.openDocumentViewer(payload) },
                                 onLongClicked = { viewModel.toggleSelection(payload.metadata.id) },
                                 onFavoriteToggled = { viewModel.toggleFavorite(payload) },
+                                onPinToggled = { viewModel.togglePin(payload) },
+                                onChangeCollectionRequested = { collectionDialogTarget = payload },
+                                onManageLabelsRequested = { labelDialogTarget = payload },
                                 onSelectionToggled = { viewModel.toggleSelection(payload.metadata.id) }
                             )
                         }
@@ -335,6 +415,63 @@ fun DocumentVaultScreen(
                 }
             }
         }
+    }
+
+    // Statistics Dashboard Dialog
+    if (isStatisticsVisible) {
+        DocumentStatisticsDialog(
+            statistics = documentStatistics,
+            onDismiss = { viewModel.hideStatisticsDialog() }
+        )
+    }
+
+    // Collection Picker Dialog (Individual)
+    collectionDialogTarget?.let { target ->
+        CollectionPickerDialog(
+            currentCollection = target.documentCategory,
+            availableCollections = availableCollections,
+            onCollectionSelected = { newCol ->
+                viewModel.updateDocumentCollection(target, newCol)
+                collectionDialogTarget = null
+            },
+            onDismiss = { collectionDialogTarget = null }
+        )
+    }
+
+    // Bulk Collection Dialog
+    if (isBulkCollectionDialogVisible) {
+        CollectionPickerDialog(
+            currentCollection = "Personal",
+            availableCollections = availableCollections,
+            onCollectionSelected = { newCol ->
+                viewModel.bulkSetCollectionSelected(newCol)
+                isBulkCollectionDialogVisible = false
+            },
+            onDismiss = { isBulkCollectionDialogVisible = false }
+        )
+    }
+
+    // Label Manager Dialog (Individual)
+    labelDialogTarget?.let { target ->
+        LabelManagementDialog(
+            currentTags = target.metadata.tags,
+            onAddLabel = { label -> viewModel.addDocumentLabel(target, label) },
+            onRemoveLabel = { labelId -> viewModel.removeDocumentLabel(target, labelId) },
+            onDismiss = { labelDialogTarget = null }
+        )
+    }
+
+    // Bulk Label Dialog
+    if (isBulkLabelDialogVisible) {
+        LabelManagementDialog(
+            currentTags = emptyList(),
+            onAddLabel = { label ->
+                viewModel.bulkAddLabelSelected(label)
+                isBulkLabelDialogVisible = false
+            },
+            onRemoveLabel = {},
+            onDismiss = { isBulkLabelDialogVisible = false }
+        )
     }
 
     // Confirmation Dialogs
