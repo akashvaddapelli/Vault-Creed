@@ -13,6 +13,8 @@ enum class DocumentType {
 /**
  * Polymorphic category-specific payload model sealed interface.
  * Ensures every protected item type embeds the common [BaseVaultItem] metadata.
+ * Strictly avoids metadata duplication by leveraging [BaseVaultItem] for shared attributes
+ * like title, displayName, isPinned, tags, dates, and security profiles.
  */
 sealed interface VaultItemPayload {
     val metadata: BaseVaultItem
@@ -55,7 +57,6 @@ sealed interface VaultItemPayload {
 
     data class Note(
         override val metadata: BaseVaultItem,
-        val isPinned: Boolean = false,
         val encryptedContentRef: String = "",
         val characterCount: Int = 0
     ) : VaultItemPayload
@@ -63,7 +64,7 @@ sealed interface VaultItemPayload {
     data class Email(
         override val metadata: BaseVaultItem,
         val emailAddress: String = "",
-        val displayName: String = "",
+        val accountName: String = "",
         val provider: String = "Generic IMAP/SMTP",
         val recoveryEmail: String = "",
         val threadCount: Int = 1

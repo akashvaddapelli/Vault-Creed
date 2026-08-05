@@ -9,6 +9,7 @@ import java.util.UUID
  * - Single category assignment
  * - Common shared metadata schema across all categories
  * - Metadata-only indexing capability without exposing plaintext content
+ * - Extensible fields for integrity, security profiles, multi-user audit, thumbnails, activity tracking, and access control.
  */
 data class BaseVaultItem(
     val id: String = UUID.randomUUID().toString(),
@@ -18,14 +19,43 @@ data class BaseVaultItem(
     val createdAt: Long = System.currentTimeMillis(),
     val modifiedAt: Long = System.currentTimeMillis(),
     val isFavorite: Boolean = false,
+    val isPinned: Boolean = false,
     val tags: List<VaultTag> = emptyList(),
     val sizeBytes: Long = 0L,
-    val encryptionVersion: Int = 1, // AES-256-GCM hardware-backed keystore
+    
+    // Security & Keystore Versioning
+    val securityProfileVersion: Int = 1, // Hardware-backed Keystore & AES-256 profile version
     val status: VaultItemStatus = VaultItemStatus.ACTIVE,
     val version: Int = 1,
     val notes: String = "",
-    val description: String? = null
+    val description: String? = null,
+
+    // Ownership & Multi-user Audit
+    val ownerId: String = "local_owner",
+    val createdBy: String = "local_user",
+    val lastModifiedBy: String = "local_user",
+
+    // Integrity Metadata (Metadata only, no payload hashes computed at data model layer)
+    val checksum: String? = null,
+    val checksumAlgorithm: String = "SHA-256",
+
+    // Thumbnail Metadata
+    val hasThumbnail: Boolean = false,
+    val thumbnailVersion: Int = 1,
+
+    // Activity Metadata
+    val lastOpenedAt: Long? = null,
+    val lastViewedAt: Long? = null,
+    val lastExportedAt: Long? = null,
+
+    // Access Control & Permissions
+    val permissions: List<VaultPermission> = listOf(VaultPermission.OWNER)
 ) {
+    /**
+     * Backward-compatibility accessor for legacy encryptionVersion references.
+     */
+    val encryptionVersion: Int get() = securityProfileVersion
+
     /**
      * Metadata-Only Search Indexing Helper:
      * Evaluates if item metadata matches a query string without decrypting content payloads.
