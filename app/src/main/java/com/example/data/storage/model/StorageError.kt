@@ -55,4 +55,9 @@ sealed class StorageError(
         override val message: String = "Insufficient storage space available ($requiredBytes bytes required).",
         override val causeThrowable: Throwable? = null
     ) : StorageError(message, causeThrowable)
+
+    data class UnknownFailure(
+        override val message: String = "An unexpected storage failure occurred.",
+        override val causeThrowable: Throwable? = null
+    ) : StorageError(message, causeThrowable)
 }

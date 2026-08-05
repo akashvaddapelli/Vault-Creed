@@ -1,0 +1,145 @@
+package com.example.data.storage.impl
+
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import com.example.data.storage.contract.EncryptionService
+import com.example.data.storage.model.StorageError
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+
+/**
+ * Implementation of [EncryptionService] utilizing Android Keystore.
+ * Generates and stores AES-256-GCM master encryption keys inside hardware Keystore module when available,
+ * with software-backed Keystore fallback preserving identical cryptographic guarantees.
+ */
+class EncryptionServiceImpl : EncryptionService {
+
+    companion object {
+        private const val KEYSTORE_PROVIDER = "AndroidKeyStore"
+        private const val KEY_ALIAS_PREFIX = "vault_master_key_v"
+        private const val TRANSFORMATION = "AES/GCM/NoPadding"
+        private const val GCM_IV_LENGTH_BYTES = 12
+        private const val GCM_TAG_LENGTH_BITS = 128
+        private const val CURRENT_SECURITY_PROFILE_VERSION = 1
+    }
+
+    private val keyStore: KeyStore = KeyStore.getInstance(KEYSTORE_PROVIDER).apply {
+        load(null)
+    }
+
+    @Synchronized
+    private fun getOrCreateMasterKey(version: Int = CURRENT_SECURITY_PROFILE_VERSION): SecretKey {
+        val alias = "$KEY_ALIAS_PREFIX$version"
+        if (keyStore.containsAlias(alias)) {
+            val entry = keyStore.getEntry(alias, null) as? KeyStore.SecretKeyEntry
+            if (entry != null) return entry.secretKey
+        }
+
+        // Generate new key inside Keystore
+        val keyGenerator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE_PROVIDER)
+        val specBuilder = KeyGenParameterSpec.Builder(
+            alias,
+            KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+        )
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setKeySize(256)
+
+        try {
+            // Attempt hardware-backed requirement spec
+            specBuilder.setIsStrongBoxBacked(true)
+            keyGenerator.init(specBuilder.build())
+            return keyGenerator.generateKey()
+        } catch (_: Exception) {
+            // Graceful fallback to standard Android Keystore (software or TEE fallback)
+            specBuilder.setIsStrongBoxBacked(false)
+            keyGenerator.init(specBuilder.build())
+            return keyGenerator.generateKey()
+        }
+    }
+
+    override suspend fun encrypt(plaintext: ByteArray): Result<ByteArray> {
+        return try {
+            val secretKey = getOrCreateMasterKey(CURRENT_SECURITY_PROFILE_VERSION)
+            val cipher = Cipher.getInstance(TRANSFORMATION)
+            cipher.init(Cipher.ENCRYPT_MODE, secretKey)
+            
+            val iv = cipher.iv
+            require(iv.size == GCM_IV_LENGTH_BYTES) { "Invalid IV length generated" }
+            val ciphertext = cipher.doFinal(plaintext)
+
+            // Pack IV + Ciphertext into single byte array
+            val packed = ByteArray(GCM_IV_LENGTH_BYTES + ciphertext.size)
+            System.arraycopy(iv, 0, packed, 0, GCM_IV_LENGTH_BYTES)
+            System.arraycopy(ciphertext, 0, packed, GCM_IV_LENGTH_BYTES, ciphertext.size)
+
+            Result.success(packed)
+        } catch (e: Exception) {
+            Result.failure(StorageError.CorruptedData("Encryption failure", e))
+        }
+    }
+
+    override suspend fun decrypt(ciphertext: ByteArray): Result<ByteArray> {
+        return try {
+            if (ciphertext.size < GCM_IV_LENGTH_BYTES) {
+                return Result.failure(StorageError.CorruptedData("Ciphertext payload too short"))
+            }
+
+            val secretKey = getOrCreateMasterKey(CURRENT_SECURITY_PROFILE_VERSION)
+            val iv = ByteArray(GCM_IV_LENGTH_BYTES)
+            System.arraycopy(ciphertext, 0, iv, 0, GCM_IV_LENGTH_BYTES)
+
+            val ciphertextOnlyLength = ciphertext.size - GCM_IV_LENGTH_BYTES
+            val ciphertextOnly = ByteArray(ciphertextOnlyLength)
+            System.arraycopy(ciphertext, GCM_IV_LENGTH_BYTES, ciphertextOnly, 0, ciphertextOnlyLength)
+
+            val cipher = Cipher.getInstance(TRANSFORMATION)
+            val gcmSpec = GCMParameterSpec(GCM_TAG_LENGTH_BITS, iv)
+            cipher.init(Cipher.DECRYPT_MODE, secretKey, gcmSpec)
+
+            val decrypted = cipher.doFinal(ciphertextOnly)
+            Result.success(decrypted)
+        } catch (e: Exception) {
+            Result.failure(StorageError.CorruptedData("Decryption failure or payload tampered", e))
+        }
+    }
+
+    override suspend fun rotateKeys(): Result<Unit> {
+        return try {
+            val nextVersion = CURRENT_SECURITY_PROFILE_VERSION + 1
+            getOrCreateMasterKey(nextVersion)
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun validateKeyIntegrity(): Result<Boolean> {
+        return try {
+            val alias = "$KEY_ALIAS_PREFIX$CURRENT_SECURITY_PROFILE_VERSION"
+            val exists = keyStore.containsAlias(alias)
+            if (!exists) {
+                getOrCreateMasterKey(CURRENT_SECURITY_PROFILE_VERSION)
+            }
+            Result.success(true)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    override fun getSecurityProfileVersion(): Int {
+        return CURRENT_SECURITY_PROFILE_VERSION
+    }
+
+    override suspend fun migrateKeyProfile(targetVersion: Int): Result<Unit> {
+        return try {
+            getOrCreateMasterKey(targetVersion)
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+}

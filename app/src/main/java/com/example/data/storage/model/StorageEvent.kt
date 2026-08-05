@@ -68,4 +68,14 @@ sealed class StorageEvent(
         val itemId: String,
         val isPinned: Boolean
     ) : StorageEvent()
+
+    data class Locked(
+        val itemId: String,
+        val category: VaultCategoryType
+    ) : StorageEvent()
+
+    data class Quarantined(
+        val itemId: String,
+        val reason: String
+    ) : StorageEvent()
 }

@@ -15,5 +15,7 @@ enum class VaultFileLifecycleState {
     MOVED,
     TRASHED,
     RESTORED,
+    LOCKED,
+    QUARANTINED,
     PERMANENTLY_DELETED
 }

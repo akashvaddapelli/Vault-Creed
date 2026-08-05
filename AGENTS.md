@@ -110,4 +110,18 @@ The application manages data across three strict security tiers:
 4. **Metadata-Only Search Indexing**: Search indexes strictly metadata. Protected file contents are never indexed in plaintext.
 5. **Unified Metadata Structure**: The application must never duplicate metadata structures across categories. Shared metadata must be defined once and reused across all vault item types.
 
+---
+
+## Architecture Freeze Directive
+
+1. **Stable Foundation**: Completed architecture (Security Layer, Authentication, Diagnostic Flow, Vault Data Layer, Storage Contracts, Storage Engine, Room Schema, Storage Health, Statistics, Audit Logging, and Configuration) is strictly locked and stable.
+2. **No Redesign**: Do NOT redesign, replace, or re-architect completed layers.
+3. **No Model Renaming**: Do NOT rename established data models, entities, or enum contracts.
+4. **No Parallel Implementations**: Do NOT create parallel storage, database, or encryption services.
+5. **Strict Extension**: Extend existing architecture and services rather than rebuilding them.
+6. **Defect-Only Refactoring**: Refactoring is permitted strictly when fixing verified bugs or critical security issues.
+7. **Full Backward Compatibility**: All changes must preserve backward compatibility with existing Room DB schemas and Keystore parameters.
+8. **Clean Architecture & SOLID**: Maintain Clean Architecture package isolation and SOLID contract implementations across all feature development.
+
+
 
