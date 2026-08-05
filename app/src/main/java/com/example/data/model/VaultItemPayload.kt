@@ -25,7 +25,12 @@ sealed interface VaultItemPayload {
         val height: Int = 0,
         val orientationDegrees: Int = 0,
         val mimeType: String = "image/jpeg",
-        val exifMetadataPlaceholder: Map<String, String> = emptyMap()
+        val exifMetadataPlaceholder: Map<String, String> = emptyMap(),
+        val isHdr: Boolean? = null,
+        val colorSpace: String? = null,
+        val bitDepth: Int? = null,
+        val hasAlphaChannel: Boolean? = null,
+        val contentFingerprint: String? = null
     ) : VaultItemPayload
 
     data class Video(

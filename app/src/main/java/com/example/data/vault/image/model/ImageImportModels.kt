@@ -45,5 +45,25 @@ data class ExtractedImageMetadata(
     val height: Int,
     val orientationDegrees: Int,
     val dateCreated: Long?,
-    val dateModified: Long?
+    val dateModified: Long?,
+    // Nullable placeholders for future advanced metadata extraction
+    val isHdr: Boolean? = null,
+    val colorSpace: String? = null,
+    val bitDepth: Int? = null,
+    val hasAlphaChannel: Boolean? = null,
+    val contentFingerprint: String? = null
+)
+
+/**
+ * Summary metrics for an import pipeline operation.
+ */
+data class ImportSummary(
+    val importedCount: Int = 0,
+    val failedCount: Int = 0,
+    val duplicateCount: Int = 0,
+    val corruptedCount: Int = 0,
+    val cancelledCount: Int = 0,
+    val totalImportDurationMs: Long = 0L,
+    val totalSizeBytesImported: Long = 0L,
+    val averageImportTimeMs: Long = 0L
 )

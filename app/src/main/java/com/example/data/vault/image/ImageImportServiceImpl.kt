@@ -85,6 +85,23 @@ class ImageImportServiceImpl(
             return@flow
         }
 
+        // Image Verification Stage: Ensure payload is actually a decodable image
+        val options = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        android.graphics.BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, options)
+        if (options.outWidth <= 0 || options.outHeight <= 0) {
+            rawBytes.fill(0)
+            auditLogService?.logEvent(
+                eventType = AuditEventType.CORRUPTED_IMAGE_DETECTED,
+                description = "Image asset verification failed: malformed or corrupted image file ($uriString)",
+                severity = AuditLogSeverity.WARNING
+            )
+            val err = StorageError.CorruptedData(
+                message = "Image asset verification failed: file is not a valid decodable image ($uriString)"
+            )
+            emit(ImageImportState.Failed(err))
+            return@flow
+        }
+
         // Step 3: Duplicate detection
         emit(ImageImportState.CheckingDuplicate(checksum))
         try {

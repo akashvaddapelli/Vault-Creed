@@ -2,6 +2,8 @@ package com.example.ui.vault
 
 import androidx.compose.foundation.background
 import com.example.data.model.VaultCategoryType
+import com.example.ui.vault.image.ImageGalleryScreen
+import com.example.ui.vault.image.ImageGalleryViewModel
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -12,10 +14,12 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.viewmodel.compose.viewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -23,6 +27,18 @@ fun CategoryDetailScreen(
     categoryType: VaultCategoryType,
     onBackClicked: () -> Unit
 ) {
+    if (categoryType == VaultCategoryType.IMAGES) {
+        val context = LocalContext.current
+        val imageGalleryViewModel: ImageGalleryViewModel = viewModel(
+            factory = ImageGalleryViewModel.Factory(context.applicationContext)
+        )
+        ImageGalleryScreen(
+            viewModel = imageGalleryViewModel,
+            onBackClicked = onBackClicked
+        )
+        return
+    }
+
     val categoryItem = remember(categoryType) {
         VaultCategoryItem.getAllCategories().firstOrNull { it.type == categoryType }
             ?: VaultCategoryItem.getAllCategories().first()
