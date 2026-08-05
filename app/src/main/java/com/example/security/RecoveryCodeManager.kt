@@ -1,0 +1,37 @@
+package com.example.security
+
+import java.security.SecureRandom
+
+/**
+ * Generates and manages single-use recovery codes for Android Helper.
+ */
+object RecoveryCodeManager {
+
+    private const val CHAR_POOL = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789" // Excludes ambiguous chars like I, O, 0, 1
+
+    /**
+     * Generates a list of [count] unique recovery codes in XXXX-XXXX-XXXX format.
+     */
+    fun generateRecoveryCodes(count: Int = 5): List<String> {
+        val random = SecureRandom()
+        val codes = mutableSetOf<String>()
+
+        while (codes.size < count) {
+            val part1 = randomBlock(random, 4)
+            val part2 = randomBlock(random, 4)
+            val part3 = randomBlock(random, 4)
+            codes.add("$part1-$part2-$part3")
+        }
+
+        return codes.toList()
+    }
+
+    private fun randomBlock(random: SecureRandom, length: Int): String {
+        val sb = StringBuilder(length)
+        for (i in 0 until length) {
+            val idx = random.nextInt(CHAR_POOL.length)
+            sb.append(CHAR_POOL[idx])
+        }
+        return sb.toString()
+    }
+}

@@ -1,6 +1,6 @@
 {
-  "name": "My Application",
-  "description": "A modern Jetpack Compose Android application.",
+  "name": "Android Helper",
+  "description": "Secure first-time onboarding for Android Helper",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }
