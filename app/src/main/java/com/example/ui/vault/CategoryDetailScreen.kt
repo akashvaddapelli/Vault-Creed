@@ -1,6 +1,7 @@
 package com.example.ui.vault
 
 import androidx.compose.foundation.background
+import com.example.data.model.VaultCategoryType
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape

@@ -16,7 +16,7 @@ import com.example.ui.onboarding.OnboardingScreen
 import com.example.ui.onboarding.OnboardingViewModel
 import com.example.ui.theme.AndroidHelperTheme
 import com.example.ui.vault.CategoryDetailScreen
-import com.example.ui.vault.VaultCategoryType
+import com.example.data.model.VaultCategoryType
 import com.example.ui.vault.VaultHomeScreen
 import com.example.ui.vault.VaultPinScreen
 import com.example.ui.vault.VaultPinViewModel

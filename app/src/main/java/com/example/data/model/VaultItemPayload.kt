@@ -1,0 +1,76 @@
+package com.example.data.model
+
+enum class DocumentType {
+    PDF,
+    DOCX,
+    XLSX,
+    ZIP,
+    APK,
+    TXT,
+    OTHER
+}
+
+/**
+ * Polymorphic category-specific payload model sealed interface.
+ * Ensures every protected item type embeds the common [BaseVaultItem] metadata.
+ */
+sealed interface VaultItemPayload {
+    val metadata: BaseVaultItem
+
+    data class Image(
+        override val metadata: BaseVaultItem,
+        val width: Int = 0,
+        val height: Int = 0,
+        val orientationDegrees: Int = 0,
+        val mimeType: String = "image/jpeg",
+        val exifMetadataPlaceholder: Map<String, String> = emptyMap()
+    ) : VaultItemPayload
+
+    data class Video(
+        override val metadata: BaseVaultItem,
+        val durationMs: Long = 0L,
+        val width: Int = 0,
+        val height: Int = 0,
+        val codecPlaceholder: String = "h264",
+        val frameRatePlaceholder: Float = 30.0f,
+        val mimeType: String = "video/mp4"
+    ) : VaultItemPayload
+
+    data class Document(
+        override val metadata: BaseVaultItem,
+        val documentType: DocumentType = DocumentType.PDF,
+        val pageCount: Int? = null,
+        val mimeType: String = "application/pdf"
+    ) : VaultItemPayload
+
+    data class Password(
+        override val metadata: BaseVaultItem,
+        val websiteUrl: String = "",
+        val username: String = "",
+        val encryptedPasswordRef: String = "",
+        val recoveryEmail: String = "",
+        val strengthScorePlaceholder: Int = 0,
+        val iconUrlPlaceholder: String? = null
+    ) : VaultItemPayload
+
+    data class Note(
+        override val metadata: BaseVaultItem,
+        val isPinned: Boolean = false,
+        val encryptedContentRef: String = "",
+        val characterCount: Int = 0
+    ) : VaultItemPayload
+
+    data class Email(
+        override val metadata: BaseVaultItem,
+        val emailAddress: String = "",
+        val displayName: String = "",
+        val provider: String = "Generic IMAP/SMTP",
+        val recoveryEmail: String = "",
+        val threadCount: Int = 1
+    ) : VaultItemPayload
+
+    data class Generic(
+        override val metadata: BaseVaultItem,
+        val customProperties: Map<String, String> = emptyMap()
+    ) : VaultItemPayload
+}

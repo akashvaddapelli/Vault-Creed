@@ -1,6 +1,7 @@
 package com.example.ui.vault
 
 import androidx.compose.animation.*
+import com.example.data.model.VaultCategoryType
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells

@@ -3,17 +3,7 @@ package com.example.ui.vault
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.ui.graphics.vector.ImageVector
-
-enum class VaultCategoryType {
-    IMAGES,
-    VIDEOS,
-    DOCUMENTS,
-    PASSWORDS,
-    NOTES,
-    EMAILS,
-    FAVORITES,
-    RECENT
-}
+import com.example.data.model.VaultCategoryType
 
 data class VaultCategoryItem(
     val type: VaultCategoryType,
