@@ -297,7 +297,7 @@ class SettingsViewModel(
     private fun encryptBackupBytes(rawBytes: ByteArray, password: String): ByteArray {
         val salt = ByteArray(16).apply { SecureRandom().nextBytes(this) }
         val factory = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
-        val spec = PBEKeySpec(password.toCharArray(), salt, 10000, 256)
+        val spec = PBEKeySpec(password.toCharArray(), salt, 100000, 256)
         val tmp = factory.generateSecret(spec)
         val secretKey = SecretKeySpec(tmp.encoded, "AES")
 
@@ -319,15 +319,29 @@ class SettingsViewModel(
             val iv = encryptedBytes.copyOfRange(16, 28)
             val ciphertext = encryptedBytes.copyOfRange(28, encryptedBytes.size)
 
-            val factory = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
-            val spec = PBEKeySpec(password.toCharArray(), salt, 10000, 256)
-            val tmp = factory.generateSecret(spec)
-            val secretKey = SecretKeySpec(tmp.encoded, "AES")
+            // Try primary iterations (100,000)
+            try {
+                val factory = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
+                val spec = PBEKeySpec(password.toCharArray(), salt, 100000, 256)
+                val tmp = factory.generateSecret(spec)
+                val secretKey = SecretKeySpec(tmp.encoded, "AES")
 
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.DECRYPT_MODE, secretKey, GCMParameterSpec(128, iv))
-            val decrypted = cipher.doFinal(ciphertext)
-            Result.success(decrypted)
+                val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+                cipher.init(Cipher.DECRYPT_MODE, secretKey, GCMParameterSpec(128, iv))
+                val decrypted = cipher.doFinal(ciphertext)
+                Result.success(decrypted)
+            } catch (e: Exception) {
+                // Fallback for backward compatibility (10,000 iterations)
+                val factory = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
+                val spec = PBEKeySpec(password.toCharArray(), salt, 10000, 256)
+                val tmp = factory.generateSecret(spec)
+                val secretKey = SecretKeySpec(tmp.encoded, "AES")
+
+                val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+                cipher.init(Cipher.DECRYPT_MODE, secretKey, GCMParameterSpec(128, iv))
+                val decrypted = cipher.doFinal(ciphertext)
+                Result.success(decrypted)
+            }
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -338,7 +352,7 @@ class SettingsViewModel(
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
             val db = VaultDatabase.getInstance(context.applicationContext)
             val auditDao = db.auditLogDao()
-            val auditLogService = AuditLogServiceImpl(auditDao)
+            val auditLogService = AuditLogServiceImpl(auditDao, context.applicationContext)
             val securityPreferences = SecurityPreferences(context.applicationContext)
 
             return SettingsViewModel(

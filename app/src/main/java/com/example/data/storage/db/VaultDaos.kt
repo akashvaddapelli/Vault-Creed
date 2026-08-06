@@ -68,6 +68,9 @@ interface AuditLogDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertLog(log: AuditLogEntity)
 
+    @Query("SELECT * FROM security_audit_logs WHERE timestamp < :cutoffTimestamp ORDER BY timestamp ASC")
+    suspend fun getLogsOlderThan(cutoffTimestamp: Long): List<AuditLogEntity>
+
     @Query("DELETE FROM security_audit_logs WHERE timestamp < :cutoffTimestamp")
     suspend fun purgeLogsOlderThan(cutoffTimestamp: Long): Int
 

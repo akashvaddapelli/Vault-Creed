@@ -214,47 +214,77 @@ class UniversalSearchViewModel(
     // Recent Searches Management
     fun addRecentSearch(query: String) {
         if (query.isBlank()) return
-        val current = _recentSearches.value.toMutableList()
-        current.remove(query)
-        current.add(0, query)
-        val updated = current.take(10) // Limit to 10 entries
-        _recentSearches.value = updated
-        saveRecentSearches(updated)
+        val current = loadRecentSearchEntries().toMutableList()
+        current.removeAll { it.query.equals(query, ignoreCase = true) }
+        current.add(0, RecentSearchEntry(query, System.currentTimeMillis()))
+        val updated = current.take(50) // Max 50 entries
+        saveRecentSearchEntries(updated)
+        _recentSearches.value = updated.map { it.query }
     }
 
     fun removeRecentSearch(query: String) {
-        val current = _recentSearches.value.toMutableList()
-        current.remove(query)
-        _recentSearches.value = current
-        saveRecentSearches(current)
+        val current = loadRecentSearchEntries().toMutableList()
+        current.removeAll { it.query.equals(query, ignoreCase = true) }
+        saveRecentSearchEntries(current)
+        _recentSearches.value = current.map { it.query }
     }
 
     fun clearRecentSearches() {
         _recentSearches.value = emptyList()
-        saveRecentSearches(emptyList())
+        saveRecentSearchEntries(emptyList())
     }
 
-    private fun loadRecentSearches() {
+    private data class RecentSearchEntry(val query: String, val timestamp: Long)
+
+    private fun loadRecentSearchEntries(): List<RecentSearchEntry> {
+        val list = mutableListOf<RecentSearchEntry>()
+        try {
+            val jsonStr = securityPreferences.recentSearchesJson
+            val array = JSONArray(jsonStr)
+            val now = System.currentTimeMillis()
+            val thirtyDaysMs = 30L * 24 * 60 * 60 * 1000
+
+            for (i in 0 until array.length()) {
+                val element = array.get(i)
+                if (element is org.json.JSONObject) {
+                    val query = element.getString("query")
+                    val timestamp = element.getLong("timestamp")
+                    if (now - timestamp <= thirtyDaysMs) {
+                        list.add(RecentSearchEntry(query, timestamp))
+                    }
+                } else if (element is String) {
+                    list.add(RecentSearchEntry(element, now))
+                }
+            }
+        } catch (_: Exception) {}
+        return list
+    }
+
+    private fun saveRecentSearchEntries(entries: List<RecentSearchEntry>) {
         viewModelScope.launch(Dispatchers.IO) {
             try {
-                val jsonStr = securityPreferences.recentSearchesJson
-                val array = JSONArray(jsonStr)
-                val list = mutableListOf<String>()
-                for (i in 0 until array.length()) {
-                    list.add(array.getString(i))
+                val array = JSONArray()
+                entries.forEach { entry ->
+                    val obj = org.json.JSONObject()
+                    obj.put("query", entry.query)
+                    obj.put("timestamp", entry.timestamp)
+                    array.put(obj)
                 }
-                _recentSearches.value = list
+                securityPreferences.recentSearchesJson = array.toString()
             } catch (_: Exception) {}
         }
     }
 
-    private fun saveRecentSearches(searches: List<String>) {
+    private fun loadRecentSearches() {
         viewModelScope.launch(Dispatchers.IO) {
-            try {
-                val array = JSONArray()
-                searches.forEach { array.put(it) }
-                securityPreferences.recentSearchesJson = array.toString()
-            } catch (_: Exception) {}
+            val entries = loadRecentSearchEntries()
+            val now = System.currentTimeMillis()
+            val thirtyDaysMs = 30L * 24 * 60 * 60 * 1000
+            val activeEntries = entries.filter { now - it.timestamp <= thirtyDaysMs }.take(50)
+            if (activeEntries.size < entries.size) {
+                saveRecentSearchEntries(activeEntries)
+            }
+            _recentSearches.value = activeEntries.map { it.query }
         }
     }
 

@@ -48,14 +48,21 @@ class EncryptionServiceImpl : EncryptionService {
             .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
             .setKeySize(256)
 
-        try {
-            // Attempt hardware-backed requirement spec
-            specBuilder.setIsStrongBoxBacked(true)
-            keyGenerator.init(specBuilder.build())
-            return keyGenerator.generateKey()
-        } catch (_: Exception) {
-            // Graceful fallback to standard Android Keystore (software or TEE fallback)
-            specBuilder.setIsStrongBoxBacked(false)
+        if (android.os.Build.VERSION.SDK_INT >= 28) {
+            try {
+                // Attempt hardware-backed requirement spec
+                specBuilder.setIsStrongBoxBacked(true)
+                keyGenerator.init(specBuilder.build())
+                return keyGenerator.generateKey()
+            } catch (_: Exception) {
+                // Graceful fallback to standard Android Keystore (software or TEE fallback)
+                try {
+                    specBuilder.setIsStrongBoxBacked(false)
+                } catch (_: Exception) {}
+                keyGenerator.init(specBuilder.build())
+                return keyGenerator.generateKey()
+            }
+        } else {
             keyGenerator.init(specBuilder.build())
             return keyGenerator.generateKey()
         }

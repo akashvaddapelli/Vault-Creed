@@ -68,7 +68,7 @@ class AuditCenterViewModel(
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
             val db = VaultDatabase.getInstance(context.applicationContext)
-            val auditLogService = AuditLogServiceImpl(db.auditLogDao())
+            val auditLogService = AuditLogServiceImpl(db.auditLogDao(), context.applicationContext)
 
             return AuditCenterViewModel(auditLogService) as T
         }

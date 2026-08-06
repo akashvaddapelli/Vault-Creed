@@ -96,8 +96,15 @@ class SecurityPreferences(context: Context) {
         set(value) = prefs.edit().putBoolean(KEY_REQUIRE_PIN_FOR_SENSITIVE, value).apply()
 
     var recentSearchesJson: String
-        get() = prefs.getString(KEY_RECENT_SEARCHES_JSON, "[]") ?: "[]"
-        set(value) = prefs.edit().putString(KEY_RECENT_SEARCHES_JSON, value).apply()
+        get() {
+            val encrypted = prefs.getString(KEY_RECENT_SEARCHES_JSON, "") ?: ""
+            if (encrypted.isEmpty()) return "[]"
+            return KeystoreHelper.decrypt(encrypted)
+        }
+        set(value) {
+            val encrypted = KeystoreHelper.encrypt(value)
+            prefs.edit().putString(KEY_RECENT_SEARCHES_JSON, encrypted).apply()
+        }
 
     /**
      * Resets all onboarding state to allow re-testing or re-configuring setup.
