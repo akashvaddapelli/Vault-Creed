@@ -31,6 +31,9 @@ import com.example.ui.health.StorageHealthDashboardViewModel
 import com.example.ui.audit.AuditCenterScreen
 import com.example.ui.audit.AuditCenterViewModel
 import com.example.data.model.BaseVaultItem
+import com.example.security.configureAppCheck
+import com.example.ui.ai.AiAssistantScreen
+import com.example.ui.ai.AiAssistantViewModel
 
 enum class AppScreen {
     ONBOARDING,
@@ -42,7 +45,8 @@ enum class AppScreen {
     SEARCH,
     SETTINGS,
     STORAGE_HEALTH,
-    AUDIT_CENTER
+    AUDIT_CENTER,
+    AI_ASSISTANT
 }
 
 class MainActivity : ComponentActivity() {
@@ -51,6 +55,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        // Configure Firebase App Check with launch intent before any UI, ViewModels, or Firebase calls
+        configureAppCheck(this, intent)
 
         securityPreferences = SecurityPreferences(applicationContext)
 
@@ -100,6 +107,10 @@ class MainActivity : ComponentActivity() {
 
                 val auditViewModel: AuditCenterViewModel = viewModel(
                     factory = AuditCenterViewModel.Factory(applicationContext)
+                )
+
+                val aiAssistantViewModel: AiAssistantViewModel = viewModel(
+                    factory = AiAssistantViewModel.Factory(applicationContext)
                 )
 
                 AnimatedContent(
@@ -154,6 +165,9 @@ class MainActivity : ComponentActivity() {
                                 },
                                 onOpenAuditCenter = {
                                     currentScreen = AppScreen.AUDIT_CENTER
+                                },
+                                onOpenAiAssistant = {
+                                    currentScreen = AppScreen.AI_ASSISTANT
                                 }
                             )
                         }
@@ -220,6 +234,14 @@ class MainActivity : ComponentActivity() {
                         AppScreen.AUDIT_CENTER -> {
                             AuditCenterScreen(
                                 viewModel = auditViewModel,
+                                onBackClicked = {
+                                    currentScreen = AppScreen.DASHBOARD
+                                }
+                            )
+                        }
+                        AppScreen.AI_ASSISTANT -> {
+                            AiAssistantScreen(
+                                viewModel = aiAssistantViewModel,
                                 onBackClicked = {
                                     currentScreen = AppScreen.DASHBOARD
                                 }

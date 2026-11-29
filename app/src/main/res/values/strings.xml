@@ -1,3 +1,13 @@
 <resources>
     <string name="app_name">Android Helper</string>
+    <string name="ai_assistant_title">AI Security Assistant</string>
+    <string name="ai_assistant_subtitle">Gemini-powered guidance &amp; diagnostics</string>
+    <string name="ai_assistant_privacy_badge">Level 1 Mode • Vault secrets stay local</string>
+    <string name="ai_assistant_input_hint">Ask about security, encryption, or diagnostics...</string>
+    <string name="ai_assistant_send_cd">Send message</string>
+    <string name="ai_assistant_clear_cd">New conversation</string>
+    <string name="ai_assistant_back_cd">Navigate back</string>
+    <string name="ai_assistant_analyze_posture">Run Security Posture Check</string>
+    <string name="ai_assistant_analyzing">Analyzing system metrics...</string>
 </resources>
+
