@@ -24,10 +24,16 @@ class TrashServiceImpl(
 
     override suspend fun moveToTrash(itemId: String): Result<Unit> {
         return try {
-            metadataService.updateMetadata(itemId) { item ->
+            val storageResult = storageService.updateLifecycleState(itemId, VaultFileLifecycleState.TRASHED)
+            if (storageResult.isFailure) {
+                return storageResult
+            }
+            val metaResult = metadataService.updateMetadata(itemId) { item ->
                 item.copy(status = VaultItemStatus.TRASHED, modifiedAt = System.currentTimeMillis())
             }
-            storageService.updateLifecycleState(itemId, VaultFileLifecycleState.TRASHED)
+            if (metaResult.isFailure) {
+                return Result.failure(metaResult.exceptionOrNull() ?: com.example.data.storage.model.StorageError.InvalidMetadata("Failed to update metadata"))
+            }
             Result.success(Unit)
         } catch (e: Exception) {
             Result.failure(e)
@@ -36,10 +42,16 @@ class TrashServiceImpl(
 
     override suspend fun restoreFromTrash(itemId: String): Result<Unit> {
         return try {
-            metadataService.updateMetadata(itemId) { item ->
+            val storageResult = storageService.updateLifecycleState(itemId, VaultFileLifecycleState.RESTORED)
+            if (storageResult.isFailure) {
+                return storageResult
+            }
+            val metaResult = metadataService.updateMetadata(itemId) { item ->
                 item.copy(status = VaultItemStatus.ACTIVE, modifiedAt = System.currentTimeMillis())
             }
-            storageService.updateLifecycleState(itemId, VaultFileLifecycleState.RESTORED)
+            if (metaResult.isFailure) {
+                return Result.failure(metaResult.exceptionOrNull() ?: com.example.data.storage.model.StorageError.InvalidMetadata("Failed to update metadata"))
+            }
             Result.success(Unit)
         } catch (e: Exception) {
             Result.failure(e)

@@ -24,6 +24,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -31,10 +32,15 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.SecureFlagPolicy
+import com.example.data.SecurityPreferences
 import com.example.data.model.BaseVaultItem
 import com.example.data.vault.email.model.EmailAttachment
 import com.example.data.vault.email.model.EmailContentPayload
 import com.example.data.vault.email.model.SecurityQuestionAnswer
+import com.example.security.EnforceSecureWindowFlag
+import com.example.security.SessionManager
+import com.example.security.refreshVaultSessionOnInteraction
 
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 
@@ -79,12 +85,25 @@ fun AddEditEmailDialog(
 
     val providersList = listOf("Google", "Microsoft Outlook", "ProtonMail", "Yahoo!", "Apple iCloud", "Custom IMAP")
 
+    val context = LocalContext.current
+    val sessionManager = remember(context) { SessionManager.getInstance(context.applicationContext) }
+    val securityPreferences = remember(context) { SecurityPreferences(context.applicationContext) }
+
+    EnforceSecureWindowFlag("AddEditEmailDialog")
+
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            securePolicy = SecureFlagPolicy.SecureOn
+        )
     ) {
         Surface(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .refreshVaultSessionOnInteraction(sessionManager) {
+                    securityPreferences.sessionTimeoutSeconds
+                },
             color = MaterialTheme.colorScheme.background
         ) {
             Scaffold(
@@ -371,12 +390,25 @@ fun ViewEmailCredentialsDialog(
         uri?.let { onAddAttachment(it, "Attachment_${System.currentTimeMillis()}") }
     }
 
+    val context = LocalContext.current
+    val sessionManager = remember(context) { SessionManager.getInstance(context.applicationContext) }
+    val securityPreferences = remember(context) { SecurityPreferences(context.applicationContext) }
+
+    EnforceSecureWindowFlag("ViewEmailCredentialsDialog")
+
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            securePolicy = SecureFlagPolicy.SecureOn
+        )
     ) {
         Surface(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .refreshVaultSessionOnInteraction(sessionManager) {
+                    securityPreferences.sessionTimeoutSeconds
+                },
             color = MaterialTheme.colorScheme.background
         ) {
             Scaffold(
@@ -520,15 +552,24 @@ fun ViewEmailCredentialsDialog(
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 payload.attachments.forEach { attach ->
                                     ListItem(
+                                        modifier = Modifier
+                                            .clickable { onOpenAttachment(attach) }
+                                            .testTag("attachment_item_${attach.id}"),
                                         headlineContent = { Text(attach.filename) },
                                         supportingContent = { Text("${attach.sizeBytes} bytes • ${attach.mimeType}") },
                                         leadingContent = { Icon(Icons.Default.Attachment, contentDescription = null) },
                                         trailingContent = {
                                             Row {
-                                                IconButton(onClick = { onOpenAttachment(attach) }) {
+                                                IconButton(
+                                                    onClick = { onOpenAttachment(attach) },
+                                                    modifier = Modifier.testTag("open_attachment_${attach.id}")
+                                                ) {
                                                     Icon(Icons.Default.OpenInNew, contentDescription = "Open")
                                                 }
-                                                IconButton(onClick = { onDeleteAttachment(attach.id) }) {
+                                                IconButton(
+                                                    onClick = { onDeleteAttachment(attach.id) },
+                                                    modifier = Modifier.testTag("delete_attachment_${attach.id}")
+                                                ) {
                                                     Icon(Icons.Default.Delete, contentDescription = "Delete", tint = Color.Red)
                                                 }
                                             }
@@ -567,6 +608,7 @@ fun EmailStatisticsDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
+        properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
         title = { Text("Email Credentials Statistics") },
         text = {
             Column(
@@ -643,6 +685,7 @@ fun EmailDeleteConfirmationDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
+        properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
         title = { Text(if (isPermanent) "Delete Credentials Permanently" else "Move to Trash") },
         text = {
             Text(

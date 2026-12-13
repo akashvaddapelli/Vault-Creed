@@ -19,8 +19,12 @@ import com.example.data.vault.note.NoteImportService
 import com.example.data.vault.note.NoteImportServiceImpl
 import com.example.data.vault.note.model.NoteContentPayload
 import com.example.data.vault.note.model.NoteVersion
+import com.example.security.SessionManager
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 enum class NoteSortOption(val displayName: String) {
@@ -62,7 +66,8 @@ class NotesVaultViewModel(
     val exportService: ExportService,
     val encryptionService: EncryptionService,
     val integrityService: IntegrityService,
-    val auditLogService: AuditLogService? = null
+    val auditLogService: AuditLogService? = null,
+    val sessionManager: SessionManager? = null
 ) : ViewModel() {
 
     private val _searchQuery = MutableStateFlow("")
@@ -88,6 +93,10 @@ class NotesVaultViewModel(
 
     private val _isLoading = MutableStateFlow(false)
     val isLoading = _isLoading.asStateFlow()
+
+    private var noteLoadJob: Job? = null
+    @Volatile
+    private var activeNoteGeneration: Long = 0L
 
     // Observed items from metadata index layer
     val notes: StateFlow<List<BaseVaultItem>> = combine(
@@ -130,6 +139,20 @@ class NotesVaultViewModel(
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     init {
+        if (sessionManager != null) {
+            combine(
+                sessionManager.isApplicationSessionActive,
+                sessionManager.isVaultSessionActive
+            ) { appActive, vaultActive -> appActive && vaultActive }
+                .distinctUntilChanged()
+                .onEach { active ->
+                    if (!active) {
+                        purgeSessionMemory()
+                    }
+                }
+                .launchIn(viewModelScope)
+        }
+
         // Trigger automated statistics update whenever notes list refreshes
         viewModelScope.launch(Dispatchers.Default) {
             notes.collect { list ->
@@ -156,22 +179,67 @@ class NotesVaultViewModel(
 
     // Ephemeral Decryption of Selected Note Content
     fun selectNote(noteId: String?) {
-        _selectedNoteId.value = noteId
+        activeNoteGeneration++
+        noteLoadJob?.cancel()
+        noteLoadJob = null
+
         if (noteId == null) {
-            purgeActiveNoteContent()
+            purgeSessionMemory()
             return
         }
 
-        viewModelScope.launch(Dispatchers.IO) {
+        if (sessionManager != null && (!sessionManager.isApplicationSessionActive.value || !sessionManager.isVaultSessionActive.value)) {
+            purgeSessionMemory()
+            return
+        }
+
+        _selectedNoteId.value = noteId
+        val generation = activeNoteGeneration
+        val startingVaultSessionId = sessionManager?.getVaultSessionId()
+
+        noteLoadJob = viewModelScope.launch(Dispatchers.IO) {
+            fun isSessionLocked(): Boolean =
+                sessionManager != null && (
+                    !sessionManager.isApplicationSessionActive.value ||
+                        !sessionManager.isVaultSessionActive.value ||
+                        sessionManager.getVaultSessionId() != startingVaultSessionId
+                    )
+
+            fun isStale(): Boolean =
+                !isActive || generation != activeNoteGeneration || _selectedNoteId.value != noteId || isSessionLocked()
+
             _isLoading.value = true
             try {
                 val result = storageRepository.getItemRawBytes(noteId)
+                if (isStale()) {
+                    if (result.isSuccess) {
+                        result.getOrThrow().fill(0)
+                    }
+                    if (isSessionLocked()) {
+                        purgeSessionMemory()
+                    }
+                    return@launch
+                }
                 if (result.isSuccess) {
                     val bytes = result.getOrThrow()
-                    val jsonStr = String(bytes, Charsets.UTF_8)
-                    bytes.fill(0) // Wipe buffer
+                    val payload: NoteContentPayload? = try {
+                        if (isStale()) {
+                            null
+                        } else {
+                            val jsonStr = String(bytes, Charsets.UTF_8)
+                            NoteContentPayload.fromJsonString(jsonStr)
+                        }
+                    } finally {
+                        bytes.fill(0) // Wipe buffer before publishing or logging
+                    }
 
-                    val payload = NoteContentPayload.fromJsonString(jsonStr)
+                    if (isStale() || payload == null) {
+                        if (isSessionLocked()) {
+                            purgeSessionMemory()
+                        }
+                        return@launch
+                    }
+
                     _activeNoteContent.value = payload
 
                     auditLogService?.logEvent(
@@ -180,18 +248,34 @@ class NotesVaultViewModel(
                         severity = AuditLogSeverity.INFO
                     )
                 } else {
+                    if (!isStale()) {
+                        _activeNoteContent.value = null
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (!isStale()) {
                     _activeNoteContent.value = null
                 }
-            } catch (e: Exception) {
-                _activeNoteContent.value = null
             } finally {
-                _isLoading.value = false
+                if (generation == activeNoteGeneration) {
+                    _isLoading.value = false
+                }
             }
         }
     }
 
+    fun purgeSessionMemory() {
+        activeNoteGeneration++
+        noteLoadJob?.cancel()
+        noteLoadJob = null
+        _selectedNoteId.value = null
+        _activeNoteContent.value = null
+        _isLoading.value = false
+    }
+
     private fun purgeActiveNoteContent() {
-        // Safe clear
         _activeNoteContent.value = null
     }
 
@@ -423,7 +507,7 @@ class NotesVaultViewModel(
 
     override fun onCleared() {
         super.onCleared()
-        purgeActiveNoteContent()
+        purgeSessionMemory()
     }
 
     class Factory(private val context: Context) : ViewModelProvider.Factory {
@@ -468,7 +552,8 @@ class NotesVaultViewModel(
                 exportService = exportService,
                 encryptionService = encryptionService,
                 integrityService = integrityService,
-                auditLogService = auditLogService
+                auditLogService = auditLogService,
+                sessionManager = SessionManager.getInstance(context.applicationContext)
             ) as T
         }
     }

@@ -1,10 +1,6 @@
 package com.example.ui.vault.image
 
-import android.app.Activity
-import android.content.Context
-import android.content.ContextWrapper
 import android.graphics.Bitmap
-import android.view.WindowManager
 import androidx.compose.animation.*
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
@@ -35,16 +31,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
+import com.example.data.SecurityPreferences
 import com.example.data.model.VaultItemPayload
+import com.example.data.storage.model.IntegrityVerificationState
+import com.example.security.EnforceSecureWindowFlag
+import com.example.security.SessionManager
+import com.example.security.refreshVaultSessionOnInteraction
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-
-private tailrec fun Context.findActivity(): Activity? = when (this) {
-    is Activity -> this
-    is ContextWrapper -> baseContext.findActivity()
-    else -> null
-}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -53,7 +48,7 @@ fun SecureImageViewer(
     decryptedBitmap: Bitmap?,
     isLoading: Boolean,
     errorMessage: String?,
-    integrityCheckState: Pair<String, Boolean?>? = null,
+    integrityCheckState: Pair<String, IntegrityVerificationState?>? = null,
     onVerifyIntegrity: (String) -> Unit = {},
     onClose: () -> Unit,
     onNavigateNext: () -> Unit,
@@ -61,17 +56,13 @@ fun SecureImageViewer(
 ) {
     var showInfoSheet by remember { mutableStateOf(false) }
     var showControls by remember { mutableStateOf(true) }
-    val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
+    val context = LocalContext.current
+    val sessionManager = remember(context) { SessionManager.getInstance(context.applicationContext) }
+    val securityPreferences = remember(context) { SecurityPreferences(context.applicationContext) }
 
-    // FLAG_SECURE Enforcement: Strictly prevents screenshots, screen recording, and recent apps snapshots
-    DisposableEffect(Unit) {
-        val activity = context.findActivity()
-        activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        onDispose {
-            activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        }
-    }
+    // Token-tracked FLAG_SECURE enforcement: prevents closing the viewer from clearing the host screen's flag.
+    EnforceSecureWindowFlag("SecureImageViewer")
 
     Dialog(
         onDismissRequest = onClose,
@@ -86,6 +77,9 @@ fun SecureImageViewer(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color.Black)
+                .refreshVaultSessionOnInteraction(sessionManager) {
+                    securityPreferences.sessionTimeoutSeconds
+                }
                 .testTag("secure_image_viewer_container")
         ) {
             // Content Area with Hero Scale/Fade Transition
@@ -342,7 +336,8 @@ fun SecureImageViewer(
 
         ModalBottomSheet(
             onDismissRequest = { showInfoSheet = false },
-            containerColor = MaterialTheme.colorScheme.surface
+            containerColor = MaterialTheme.colorScheme.surface,
+            properties = ModalBottomSheetProperties(securePolicy = SecureFlagPolicy.SecureOn)
         ) {
             Column(
                 modifier = Modifier
@@ -446,21 +441,25 @@ fun SecureImageViewer(
                 // Integrity Verification Status Banner
                 if (integrityCheckState?.first == item.metadata.id) {
                     Spacer(modifier = Modifier.height(12.dp))
-                    val isCorrupted = integrityCheckState.second
+                    val state = integrityCheckState.second
                     Surface(
                         shape = RoundedCornerShape(12.dp),
-                        color = when (isCorrupted) {
+                        color = when (state) {
                             null -> MaterialTheme.colorScheme.surfaceVariant
-                            false -> MaterialTheme.colorScheme.primaryContainer
-                            true -> MaterialTheme.colorScheme.errorContainer
+                            IntegrityVerificationState.VERIFIED -> MaterialTheme.colorScheme.primaryContainer
+                            IntegrityVerificationState.CORRUPTED -> MaterialTheme.colorScheme.errorContainer
+                            IntegrityVerificationState.CORRUPTED_QUARANTINE_FAILED -> MaterialTheme.colorScheme.errorContainer
+                            IntegrityVerificationState.UNVERIFIABLE -> MaterialTheme.colorScheme.surfaceVariant
+                            IntegrityVerificationState.VERIFICATION_FAILED -> MaterialTheme.colorScheme.errorContainer
+                            IntegrityVerificationState.FILE_UNAVAILABLE -> MaterialTheme.colorScheme.errorContainer
                         },
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth().testTag("integrity_status_banner")
                     ) {
                         Row(
                             modifier = Modifier.padding(12.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            when (isCorrupted) {
+                            when (state) {
                                 null -> {
                                     CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
                                     Spacer(modifier = Modifier.width(12.dp))
@@ -469,10 +468,10 @@ fun SecureImageViewer(
                                         style = MaterialTheme.typography.bodySmall
                                     )
                                 }
-                                false -> {
+                                IntegrityVerificationState.VERIFIED -> {
                                     Icon(
                                         imageVector = Icons.Default.CheckCircle,
-                                        contentDescription = null,
+                                        contentDescription = "Integrity Verified",
                                         tint = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.size(20.dp)
                                     )
@@ -483,16 +482,72 @@ fun SecureImageViewer(
                                         color = MaterialTheme.colorScheme.onPrimaryContainer
                                     )
                                 }
-                                true -> {
+                                IntegrityVerificationState.CORRUPTED -> {
                                     Icon(
                                         imageVector = Icons.Default.Warning,
-                                        contentDescription = null,
+                                        contentDescription = "Integrity Violation",
                                         tint = MaterialTheme.colorScheme.error,
                                         modifier = Modifier.size(20.dp)
                                     )
                                     Spacer(modifier = Modifier.width(12.dp))
                                     Text(
-                                        text = "Integrity Violation: Payload hash mismatch detected!",
+                                        text = "Integrity Violation: Payload hash mismatch detected and file quarantined.",
+                                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.onErrorContainer
+                                    )
+                                }
+                                IntegrityVerificationState.CORRUPTED_QUARANTINE_FAILED -> {
+                                    Icon(
+                                        imageVector = Icons.Default.Warning,
+                                        contentDescription = "Integrity Violation Quarantine Failed",
+                                        tint = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(12.dp))
+                                    Text(
+                                        text = "Integrity Violation: Payload hash mismatch detected, but quarantine failed (file was not moved).",
+                                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.onErrorContainer
+                                    )
+                                }
+                                IntegrityVerificationState.UNVERIFIABLE -> {
+                                    Icon(
+                                        imageVector = Icons.Default.Info,
+                                        contentDescription = "Integrity Unverifiable",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(12.dp))
+                                    Text(
+                                        text = "Integrity Unverifiable: Missing or invalid checksum metadata.",
+                                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                IntegrityVerificationState.VERIFICATION_FAILED -> {
+                                    Icon(
+                                        imageVector = Icons.Default.ErrorOutline,
+                                        contentDescription = "Verification Failed",
+                                        tint = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(12.dp))
+                                    Text(
+                                        text = "Verification Failed: Unable to decrypt or read payload.",
+                                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.onErrorContainer
+                                    )
+                                }
+                                IntegrityVerificationState.FILE_UNAVAILABLE -> {
+                                    Icon(
+                                        imageVector = Icons.Default.ErrorOutline,
+                                        contentDescription = "File Unavailable",
+                                        tint = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(12.dp))
+                                    Text(
+                                        text = "File Unavailable: Encrypted payload file was not found.",
                                         style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold),
                                         color = MaterialTheme.colorScheme.onErrorContainer
                                     )

@@ -209,24 +209,39 @@ fun DiagnosticScreen(
                     Spacer(modifier = Modifier.height(24.dp))
 
                     // Diagnostic Input Section
+                    val isSixAsciiDigits = uiState.diagnosticCode.length == 6 &&
+                        uiState.diagnosticCode.all { it in '0'..'9' }
                     OutlinedTextField(
                         value = uiState.diagnosticCode,
                         onValueChange = { viewModel.onCodeChanged(it) },
                         label = { Text("Diagnostic Validation Code") },
                         placeholder = { Text("6 numeric digits") },
                         singleLine = true,
+                        isError = uiState.errorMessage != null,
+                        supportingText = uiState.errorMessage?.let { msg ->
+                            {
+                                Text(
+                                    text = msg,
+                                    color = MaterialTheme.colorScheme.error,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.testTag("diagnostic_error_text")
+                                )
+                            }
+                        },
                         keyboardOptions = KeyboardOptions(
                             keyboardType = KeyboardType.Number,
                             imeAction = ImeAction.Done
                         ),
                         keyboardActions = KeyboardActions(
                             onDone = {
-                                viewModel.verifyDiagnosticCode(
-                                    onSuccess = onSuccessAuthenticated,
-                                    onFailure = {
-                                        (context as? Activity)?.finishAffinity()
-                                    }
-                                )
+                                if (isSixAsciiDigits && !uiState.isVerifying) {
+                                    viewModel.verifyDiagnosticCode(
+                                        onSuccess = onSuccessAuthenticated,
+                                        onFailure = {
+                                            (context as? Activity)?.finishAffinity()
+                                        }
+                                    )
+                                }
                             }
                         ),
                         leadingIcon = {
@@ -252,7 +267,7 @@ fun DiagnosticScreen(
                                 }
                             )
                         },
-                        enabled = uiState.diagnosticCode.length == 6 && !uiState.isVerifying,
+                        enabled = isSixAsciiDigits && !uiState.isVerifying,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(50.dp)

@@ -16,6 +16,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.domain.PinValidator
 
 @Composable
 fun SetupCompletedScreen(
@@ -86,7 +87,7 @@ fun SetupCompletedScreen(
                 SecurityStatusCard(
                     icon = Icons.Default.Pin,
                     title = "Vault PIN Protection",
-                    subtitle = "6–12 Digit PIN set (Hashed with Salt)"
+                    subtitle = "${PinValidator.MIN_DIGITS}–${PinValidator.MAX_DIGITS} Digit PIN set (Hashed with Salt)"
                 )
 
                 Spacer(modifier = Modifier.height(12.dp))

@@ -9,5 +9,8 @@
     <string name="ai_assistant_back_cd">Navigate back</string>
     <string name="ai_assistant_analyze_posture">Run Security Posture Check</string>
     <string name="ai_assistant_analyzing">Analyzing system metrics...</string>
+    <string name="recovery_blocked_title">Vault Startup Recovery Blocked</string>
+    <string name="recovery_blocked_message">An interrupted restore could not be safely reconciled. Recovery evidence has been preserved on disk and vault access is locked to prevent data corruption.</string>
+    <string name="recovery_blocked_close_app">Close App</string>
 </resources>
 

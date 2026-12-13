@@ -5,18 +5,26 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import com.example.data.storage.contract.EncryptionService
 import com.example.data.storage.contract.ThumbnailService
+import com.example.ui.settings.RestoreRecoveryManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileOutputStream
+import java.io.RandomAccessFile
 
 /**
  * Implementation of [ThumbnailService] managing encrypted thumbnail generation, storage, and retrieval.
  */
 class ThumbnailServiceImpl(
     private val context: Context,
-    private val encryptionService: EncryptionService = EncryptionServiceImpl()
+    private val encryptionService: EncryptionService = EncryptionServiceImpl(),
+    private val videoFrameExtractor: ((String) -> Bitmap?)? = null
 ) : ThumbnailService {
+
+    private fun ensureVaultReconciled() {
+        RestoreRecoveryManager.ensureReconciledOrThrow(context.applicationContext)
+    }
 
     private val thumbnailDir: File by lazy {
         File(File(context.filesDir, "vault"), "thumbnails").apply {
@@ -30,6 +38,7 @@ class ThumbnailServiceImpl(
     ): Result<Unit> {
         return withContext(Dispatchers.IO) {
             try {
+                ensureVaultReconciled()
                 // Decode bounds to calculate sample size
                 val options = BitmapFactory.Options().apply {
                     inJustDecodeBounds = true
@@ -92,7 +101,8 @@ class ThumbnailServiceImpl(
             var pfd: android.os.ParcelFileDescriptor? = null
             var bitmap: Bitmap? = null
             try {
-                tempPdfFile = File.createTempFile("pdf_thumb_$itemId", ".pdf", context.cacheDir)
+                ensureVaultReconciled()
+                tempPdfFile = createThumbnailTempFile(context, "pdf_thumb_${sanitizeTempPrefix(itemId)}", ".pdf")
                 tempPdfFile.writeBytes(pdfBytes)
                 pfd = android.os.ParcelFileDescriptor.open(tempPdfFile, android.os.ParcelFileDescriptor.MODE_READ_ONLY)
                 pdfRenderer = android.graphics.pdf.PdfRenderer(pfd)
@@ -126,10 +136,10 @@ class ThumbnailServiceImpl(
             } catch (e: Exception) {
                 Result.failure(e)
             } finally {
-                bitmap?.recycle()
-                pdfRenderer?.close()
-                pfd?.close()
-                tempPdfFile?.delete()
+                try { bitmap?.recycle() } catch (_: Exception) {}
+                try { pdfRenderer?.close() } catch (_: Exception) {}
+                try { pfd?.close() } catch (_: Exception) {}
+                cleanupTempFile(tempPdfFile)
             }
         }
     }
@@ -139,15 +149,19 @@ class ThumbnailServiceImpl(
             var retriever: android.media.MediaMetadataRetriever? = null
             var frameBitmap: Bitmap? = null
             try {
-                retriever = android.media.MediaMetadataRetriever()
-                if (sourceUriOrPath.startsWith("content://") || sourceUriOrPath.startsWith("file://")) {
-                    retriever.setDataSource(context, android.net.Uri.parse(sourceUriOrPath))
+                if (videoFrameExtractor != null) {
+                    frameBitmap = videoFrameExtractor.invoke(sourceUriOrPath)
                 } else {
-                    retriever.setDataSource(sourceUriOrPath)
-                }
+                    retriever = android.media.MediaMetadataRetriever()
+                    if (sourceUriOrPath.startsWith("content://") || sourceUriOrPath.startsWith("file://")) {
+                        retriever.setDataSource(context, android.net.Uri.parse(sourceUriOrPath))
+                    } else {
+                        retriever.setDataSource(sourceUriOrPath)
+                    }
 
-                frameBitmap = retriever.getFrameAtTime(1_000_000, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                    ?: retriever.frameAtTime
+                    frameBitmap = retriever.getFrameAtTime(1_000_000, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                        ?: retriever.frameAtTime
+                }
 
                 if (frameBitmap != null) {
                     processAndStoreThumbnail(itemId, frameBitmap)
@@ -167,14 +181,15 @@ class ThumbnailServiceImpl(
         return withContext(Dispatchers.IO) {
             var tempFile: File? = null
             try {
-                tempFile = File.createTempFile("vid_thumb_$itemId", ".tmp", context.cacheDir)
+                ensureVaultReconciled()
+                tempFile = createThumbnailTempFile(context, "vid_thumb_${sanitizeTempPrefix(itemId)}", ".tmp")
                 tempFile.writeBytes(videoBytes)
                 val res = generateVideoThumbnail(itemId, tempFile.absolutePath)
                 res
             } catch (e: Exception) {
                 Result.failure(e)
             } finally {
-                tempFile?.delete()
+                cleanupTempFile(tempFile)
             }
         }
     }
@@ -209,6 +224,7 @@ class ThumbnailServiceImpl(
     override suspend fun getDecryptedThumbnailBitmap(itemId: String): Result<Bitmap?> {
         return withContext(Dispatchers.IO) {
             try {
+                ensureVaultReconciled()
                 val thumbFile = File(thumbnailDir, "$itemId.thumb.enc")
                 if (!thumbFile.exists()) {
                     return@withContext Result.success(null)
@@ -231,6 +247,7 @@ class ThumbnailServiceImpl(
     }
 
     override suspend fun getThumbnailPath(itemId: String): Result<String?> {
+        ensureVaultReconciled()
         val thumbFile = File(thumbnailDir, "$itemId.thumb.enc")
         return if (thumbFile.exists()) {
             Result.success("vault://thumbnails/$itemId.thumb.enc")
@@ -240,11 +257,13 @@ class ThumbnailServiceImpl(
     }
 
     override suspend fun hasThumbnail(itemId: String): Boolean {
+        ensureVaultReconciled()
         return File(thumbnailDir, "$itemId.thumb.enc").exists()
     }
 
     override suspend fun invalidateThumbnail(itemId: String): Result<Unit> {
         return try {
+            ensureVaultReconciled()
             val thumbFile = File(thumbnailDir, "$itemId.thumb.enc")
             if (thumbFile.exists()) thumbFile.delete()
             Result.success(Unit)
@@ -255,10 +274,89 @@ class ThumbnailServiceImpl(
 
     override suspend fun clearThumbnailCache(): Result<Unit> {
         return try {
+            ensureVaultReconciled()
             thumbnailDir.listFiles()?.forEach { it.delete() }
             Result.success(Unit)
         } catch (e: Exception) {
             Result.failure(e)
+        }
+    }
+
+    companion object {
+        const val THUMBNAIL_TEMP_DIR_NAME = "thumbnail_temp"
+
+        private fun sanitizeTempPrefix(raw: String): String {
+            val cleaned = raw.replace(Regex("[^A-Za-z0-9_-]"), "_")
+            return cleaned.ifEmpty { "item" }.take(40)
+        }
+
+        fun getThumbnailTempDir(context: Context): File = getThumbnailTempDir(context.cacheDir)
+
+        fun getThumbnailTempDir(baseCacheDir: File): File {
+            val dir = File(baseCacheDir, THUMBNAIL_TEMP_DIR_NAME)
+            if (!dir.exists()) {
+                dir.mkdirs()
+            }
+            return dir
+        }
+
+        fun createThumbnailTempFile(context: Context, prefix: String, suffix: String): File {
+            return createThumbnailTempFile(context.cacheDir, prefix, suffix)
+        }
+
+        fun createThumbnailTempFile(baseCacheDir: File, prefix: String, suffix: String): File {
+            val dir = getThumbnailTempDir(baseCacheDir)
+            val normalizedPrefix = if (prefix.length >= 3) prefix else "th_$prefix"
+            return File.createTempFile(normalizedPrefix, suffix, dir).apply {
+                deleteOnExit()
+            }
+        }
+
+        fun cleanupTempFile(file: File?) {
+            if (file == null || !file.exists()) return
+            try {
+                if (file.isDirectory) {
+                    file.listFiles()?.forEach { child -> cleanupTempFile(child) }
+                } else {
+                    val len = file.length()
+                    if (len > 0L) {
+                        try {
+                            RandomAccessFile(file, "rw").use { raf ->
+                                val chunkSize = len.coerceAtMost(64L * 1024L).toInt()
+                                val zeroBuffer = ByteArray(chunkSize)
+                                var remaining = len
+                                raf.seek(0L)
+                                while (remaining > 0L) {
+                                    val toWrite = remaining.coerceAtMost(chunkSize.toLong()).toInt()
+                                    raf.write(zeroBuffer, 0, toWrite)
+                                    remaining -= toWrite
+                                }
+                            }
+                        } catch (_: Exception) {
+                            try {
+                                val zeroBuffer = ByteArray(len.coerceAtMost(64L * 1024L).toInt())
+                                FileOutputStream(file).use { it.write(zeroBuffer) }
+                            } catch (_: Exception) {}
+                        }
+                    }
+                }
+                file.delete()
+            } catch (_: Exception) {}
+        }
+
+        fun purgeThumbnailTempFiles(context: Context) {
+            purgeThumbnailTempFiles(context.cacheDir)
+        }
+
+        fun purgeThumbnailTempFiles(baseCacheDir: File) {
+            try {
+                val dir = File(baseCacheDir, THUMBNAIL_TEMP_DIR_NAME)
+                if (dir.exists()) {
+                    dir.listFiles()?.forEach { file ->
+                        cleanupTempFile(file)
+                    }
+                }
+            } catch (_: Exception) {}
         }
     }
 }

@@ -38,8 +38,13 @@ import com.example.data.storage.model.ExportDestinationMode
 import com.example.data.vault.document.DocumentImportService
 import com.example.data.vault.document.DocumentImportServiceImpl
 import com.example.data.vault.document.model.BatchDocumentImportProgress
+import com.example.security.SessionManager
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -102,7 +107,9 @@ class DocumentVaultViewModel(
     val exportService: ExportService,
     val encryptionService: EncryptionService,
     val integrityService: IntegrityService,
-    val auditLogService: AuditLogService? = null
+    val auditLogService: AuditLogService? = null,
+    val sessionManager: SessionManager? = null,
+    private val previewTempCacheDir: File? = null
 ) : ViewModel() {
 
     private val _tabMode = MutableStateFlow(DocumentTabMode.ACTIVE_VAULT)
@@ -143,6 +150,9 @@ class DocumentVaultViewModel(
     val decryptedBytesState: StateFlow<ByteArray?> = _decryptedBytesState.asStateFlow()
 
     private var decryptedDocumentBytes: ByteArray? = null
+    private var viewerLoadJob: Job? = null
+    @Volatile
+    private var activeViewerGeneration: Long = 0L
 
     private val _isViewerLoading = MutableStateFlow(false)
     val isViewerLoading: StateFlow<Boolean> = _isViewerLoading.asStateFlow()
@@ -152,6 +162,20 @@ class DocumentVaultViewModel(
 
     private val _importProgress = MutableStateFlow<BatchDocumentImportProgress?>(null)
     val importProgress: StateFlow<BatchDocumentImportProgress?> = _importProgress.asStateFlow()
+
+    init {
+        sessionManager?.let { sm ->
+            combine(sm.isApplicationSessionActive, sm.isVaultSessionActive) { appActive, vaultActive ->
+                appActive && vaultActive
+            }
+                .onEach { active ->
+                    if (!active) {
+                        closeDocumentViewer()
+                    }
+                }
+                .launchIn(viewModelScope)
+        }
+    }
 
     private val _allDocumentItems: Flow<List<VaultItemPayload.Document>> = vaultDao.getItemsByCategory(VaultCategoryType.DOCUMENTS.name)
         .map { entities ->
@@ -563,35 +587,98 @@ class DocumentVaultViewModel(
 
     // Secure In-Memory Viewing
     fun openDocumentViewer(payload: VaultItemPayload.Document) {
+        if (sessionManager != null && (!sessionManager.isApplicationSessionActive.value || !sessionManager.isVaultSessionActive.value)) {
+            closeDocumentViewer()
+            _viewerError.value = "Vault session is locked or inactive."
+            return
+        }
+
+        viewerLoadJob?.cancel()
+        val requestGeneration = ++activeViewerGeneration
+        val expectedVaultSessionId = sessionManager?.getVaultSessionId()
+
+        decryptedDocumentBytes?.fill(0)
+        decryptedDocumentBytes = null
+        _decryptedBytesState.value = null
         _activeViewingItem.value = payload
         _isViewerLoading.value = true
         _viewerError.value = null
 
-        viewModelScope.launch(Dispatchers.IO) {
+        viewerLoadJob = viewModelScope.launch(Dispatchers.IO) {
+            var decBytes: ByteArray? = null
             try {
+                ensureActive()
+                if (!isViewerRequestStillValid(requestGeneration, expectedVaultSessionId, payload.metadata.id)) {
+                    purgePreviewTempDir()
+                    return@launch
+                }
+
                 val encBytesResult = storageService.readEncryptedPayload(payload.metadata.id)
                 val encBytes = encBytesResult.getOrThrow()
+
+                ensureActive()
+                if (!isViewerRequestStillValid(requestGeneration, expectedVaultSessionId, payload.metadata.id)) {
+                    purgePreviewTempDir()
+                    return@launch
+                }
+
                 val decBytesResult = encryptionService.decrypt(encBytes)
-                val decBytes = decBytesResult.getOrThrow()
+                decBytes = decBytesResult.getOrThrow()
+
+                if (!isActive || !isViewerRequestStillValid(requestGeneration, expectedVaultSessionId, payload.metadata.id)) {
+                    decBytes.fill(0)
+                    decBytes = null
+                    purgePreviewTempDir()
+                    return@launch
+                }
 
                 decryptedDocumentBytes?.fill(0)
                 decryptedDocumentBytes = decBytes
                 _decryptedBytesState.value = decBytes
                 _isViewerLoading.value = false
+                decBytes = null
 
                 auditLogService?.logEvent(
                     eventType = AuditEventType.DOCUMENT_VIEWED,
                     description = "Opened secure viewer for document: ${payload.metadata.displayName}",
                     severity = AuditLogSeverity.INFO
                 )
+            } catch (e: CancellationException) {
+                decBytes?.fill(0)
+                purgePreviewTempDir()
+                throw e
             } catch (e: Exception) {
-                _isViewerLoading.value = false
-                _viewerError.value = "Failed decrypting document stream: ${e.localizedMessage}"
+                decBytes?.fill(0)
+                if (isViewerRequestStillValid(requestGeneration, expectedVaultSessionId, payload.metadata.id)) {
+                    _isViewerLoading.value = false
+                    _viewerError.value = "Failed decrypting document stream: ${e.localizedMessage}"
+                }
             }
         }
     }
 
+    private fun isViewerRequestStillValid(
+        requestGeneration: Long,
+        expectedVaultSessionId: String?,
+        itemId: String
+    ): Boolean {
+        if (activeViewerGeneration != requestGeneration) return false
+        if (_activeViewingItem.value?.metadata?.id != itemId) return false
+        val sm = sessionManager ?: return true
+        return sm.isApplicationSessionActive.value &&
+            sm.isVaultSessionActive.value &&
+            sm.getVaultSessionId() == expectedVaultSessionId
+    }
+
+    private fun purgePreviewTempDir() {
+        previewTempCacheDir?.let { DocumentPreviewTempManager.purgeAllPreviewTempFiles(it) }
+    }
+
     fun closeDocumentViewer() {
+        activeViewerGeneration++
+        viewerLoadJob?.cancel()
+        viewerLoadJob = null
+
         _activeViewingItem.value = null
         _isViewerLoading.value = false
         _viewerError.value = null
@@ -600,6 +687,8 @@ class DocumentVaultViewModel(
         decryptedDocumentBytes?.fill(0)
         decryptedDocumentBytes = null
         _decryptedBytesState.value = null
+
+        purgePreviewTempDir()
     }
 
     fun exportDocument(context: Context, payload: VaultItemPayload.Document) {
@@ -639,10 +728,7 @@ class DocumentVaultViewModel(
 
     override fun onCleared() {
         super.onCleared()
-        // Zero memory purge
-        decryptedDocumentBytes?.fill(0)
-        decryptedDocumentBytes = null
-        _decryptedBytesState.value = null
+        closeDocumentViewer()
     }
 
     class Factory(private val context: Context) : ViewModelProvider.Factory {
@@ -689,7 +775,9 @@ class DocumentVaultViewModel(
                 exportService = exportService,
                 encryptionService = encryptionService,
                 integrityService = integrityService,
-                auditLogService = auditLogService
+                auditLogService = auditLogService,
+                sessionManager = SessionManager.getInstance(context.applicationContext),
+                previewTempCacheDir = context.applicationContext.cacheDir
             ) as T
         }
     }

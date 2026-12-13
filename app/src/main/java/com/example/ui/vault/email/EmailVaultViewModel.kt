@@ -1,10 +1,12 @@
 package com.example.ui.vault.email
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.example.data.SecurityPreferences
 import com.example.data.model.BaseVaultItem
 import com.example.data.model.VaultCategoryType
 import com.example.data.model.VaultItemPayload
@@ -19,8 +21,13 @@ import com.example.data.vault.email.EmailImportService
 import com.example.data.vault.email.EmailImportServiceImpl
 import com.example.data.vault.email.model.EmailAttachment
 import com.example.data.vault.email.model.EmailContentPayload
+import com.example.security.SessionManager
+import com.example.ui.vault.BoundedImageDecoder
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 enum class EmailSortOption(val displayName: String) {
@@ -64,7 +71,12 @@ class EmailVaultViewModel(
     val exportService: ExportService,
     val encryptionService: EncryptionService,
     val integrityService: IntegrityService,
-    val auditLogService: AuditLogService? = null
+    val auditLogService: AuditLogService? = null,
+    val sessionManager: SessionManager? = null,
+    val securityPreferences: SecurityPreferences? = null,
+    private val imageDecoder: (ByteArray, Int) -> BoundedImageDecoder.DecodeResult = { bytes, maxDim ->
+        BoundedImageDecoder.decodeByteArrayBounded(bytes, maxDim)
+    }
 ) : ViewModel() {
 
     private val _searchQuery = MutableStateFlow("")
@@ -82,6 +94,9 @@ class EmailVaultViewModel(
     private val _activeEmailContent = MutableStateFlow<EmailContentPayload?>(null)
     val activeEmailContent = _activeEmailContent.asStateFlow()
 
+    private val _activeAttachmentState = MutableStateFlow<AttachmentViewerState?>(null)
+    val activeAttachmentState = _activeAttachmentState.asStateFlow()
+
     private val _statistics = MutableStateFlow(EmailVaultStatistics())
     val statistics = _statistics.asStateFlow()
 
@@ -90,6 +105,27 @@ class EmailVaultViewModel(
 
     private val _isLoading = MutableStateFlow(false)
     val isLoading = _isLoading.asStateFlow()
+
+    private var attachmentLoadJob: Job? = null
+    @Volatile
+    private var activeAttachmentGeneration: Long = 0L
+
+    init {
+        if (sessionManager != null) {
+            combine(
+                sessionManager.isApplicationSessionActive,
+                sessionManager.isVaultSessionActive
+            ) { appActive, vaultActive -> appActive && vaultActive }
+                .distinctUntilChanged()
+                .onEach { active ->
+                    if (!active) {
+                        dismissAttachmentViewer()
+                        purgeActiveEmailContent()
+                    }
+                }
+                .launchIn(viewModelScope)
+        }
+    }
 
     // Observed items from metadata index layer
     val emails: StateFlow<List<BaseVaultItem>> = combine(
@@ -161,6 +197,9 @@ class EmailVaultViewModel(
 
     // Ephemeral Decryption of Selected Email Account Credentials
     fun selectEmail(emailId: String?) {
+        if (emailId != _selectedEmailId.value) {
+            dismissAttachmentViewer()
+        }
         _selectedEmailId.value = emailId
         if (emailId == null) {
             purgeActiveEmailContent()
@@ -196,6 +235,7 @@ class EmailVaultViewModel(
     }
 
     private fun purgeActiveEmailContent() {
+        dismissAttachmentViewer()
         _activeEmailContent.value = null
     }
 
@@ -274,6 +314,9 @@ class EmailVaultViewModel(
 
     fun deleteAttachmentFromEmail(attachmentId: String) {
         val emailId = _selectedEmailId.value ?: return
+        if (_activeAttachmentState.value?.attachment?.id == attachmentId) {
+            dismissAttachmentViewer()
+        }
         viewModelScope.launch(Dispatchers.IO) {
             _isLoading.value = true
             val result = emailImportService.deleteAttachment(emailId, attachmentId)
@@ -285,23 +328,192 @@ class EmailVaultViewModel(
     }
 
     fun openAttachment(attachment: EmailAttachment) {
-        viewModelScope.launch(Dispatchers.IO) {
-            // Read encrypted attachment raw bytes on-demand only
-            val result = storageRepository.getItemRawBytes(attachment.id)
-            if (result.isSuccess) {
-                val bytes = result.getOrThrow()
-                
-                // Write temporarily to local application cache to open safely via FileProvider/Intent, or trigger save
-                // Since user requested: "Never decrypted until explicitly opened, immediate wipe", we notify success
-                auditLogService?.logEvent(
-                    eventType = AuditEventType.EMAIL_ATTACHMENT_OPENED,
-                    description = "Opened encrypted attachment: ${attachment.filename}",
-                    severity = AuditLogSeverity.INFO
-                )
-                
-                bytes.fill(0) // Secure zero-memory wipe of in-memory bytes
+        activeAttachmentGeneration++
+        attachmentLoadJob?.cancel()
+        attachmentLoadJob = null
+
+        if (sessionManager != null && (!sessionManager.isApplicationSessionActive.value || !sessionManager.isVaultSessionActive.value)) {
+            _activeAttachmentState.value = AttachmentViewerState.Error(
+                attachment = attachment,
+                message = "Vault session is locked or inactive."
+            )
+            return
+        }
+
+        val currentPayload = _activeEmailContent.value
+        val currentEmailId = _selectedEmailId.value
+        if (currentPayload == null || currentEmailId == null || currentPayload.attachments.none { it.id == attachment.id }) {
+            _activeAttachmentState.value = AttachmentViewerState.Error(
+                attachment = attachment,
+                message = "Access denied: Attachment is not associated with the currently open email account."
+            )
+            return
+        }
+
+        _activeAttachmentState.value = AttachmentViewerState.Loading(attachment)
+
+        val format = determineAttachmentFormat(attachment)
+        if (format == SupportedAttachmentFormat.UNSUPPORTED) {
+            _activeAttachmentState.value = AttachmentViewerState.UnsupportedFormat(
+                attachment = attachment,
+                reason = "Preview for format '${attachment.mimeType}' (${attachment.filename.substringAfterLast('.', "")}) is restricted in-memory."
+            )
+            return
+        }
+
+        val generation = activeAttachmentGeneration
+        val startingVaultSessionId = sessionManager?.getVaultSessionId()
+
+        attachmentLoadJob = viewModelScope.launch(Dispatchers.IO) {
+            fun isSessionLocked(): Boolean =
+                sessionManager != null && (
+                    !sessionManager.isApplicationSessionActive.value ||
+                        !sessionManager.isVaultSessionActive.value ||
+                        sessionManager.getVaultSessionId() != startingVaultSessionId
+                    )
+
+            fun isStale(): Boolean =
+                !isActive || generation != activeAttachmentGeneration || _selectedEmailId.value != currentEmailId || isSessionLocked()
+
+            var decodedBitmap: Bitmap? = null
+            try {
+                val result = storageRepository.getItemRawBytes(attachment.id)
+
+                if (isStale()) {
+                    if (result.isSuccess) {
+                        result.getOrThrow().fill(0)
+                    }
+                    if (generation == activeAttachmentGeneration && isSessionLocked()) {
+                        dismissAttachmentViewer()
+                    }
+                    return@launch
+                }
+
+                if (result.isSuccess) {
+                    val bytes = result.getOrThrow()
+                    val candidateState: AttachmentViewerState? = try {
+                        if (isStale()) {
+                            null
+                        } else {
+                            when (format) {
+                                SupportedAttachmentFormat.TEXT -> {
+                                    val isTruncated = bytes.size > MAX_PREVIEW_TEXT_BYTES
+                                    val bytesToDecode = if (isTruncated) bytes.copyOf(MAX_PREVIEW_TEXT_BYTES) else bytes
+                                    val textContent = try {
+                                        String(bytesToDecode, Charsets.UTF_8)
+                                    } catch (_: Exception) {
+                                        String(bytesToDecode, Charsets.ISO_8859_1)
+                                    } finally {
+                                        if (isTruncated) {
+                                            bytesToDecode.fill(0)
+                                        }
+                                    }
+                                    AttachmentViewerState.TextPreview(
+                                        attachment = attachment,
+                                        textContent = textContent,
+                                        isTruncated = isTruncated
+                                    )
+                                }
+                                SupportedAttachmentFormat.IMAGE -> {
+                                    when (val decodeResult = imageDecoder(bytes, BoundedImageDecoder.DEFAULT_MAX_DIMENSION_PX)) {
+                                        is BoundedImageDecoder.DecodeResult.Success -> {
+                                            decodedBitmap = decodeResult.bitmap
+                                            AttachmentViewerState.ImagePreview(
+                                                attachment = attachment,
+                                                bitmap = decodeResult.bitmap
+                                            )
+                                        }
+                                        is BoundedImageDecoder.DecodeResult.OutOfMemory -> {
+                                            AttachmentViewerState.Error(
+                                                attachment = attachment,
+                                                message = decodeResult.message
+                                            )
+                                        }
+                                        is BoundedImageDecoder.DecodeResult.InvalidOrCorrupt -> {
+                                            AttachmentViewerState.Error(
+                                                attachment = attachment,
+                                                message = "Failed to decode image data."
+                                            )
+                                        }
+                                    }
+                                }
+                                SupportedAttachmentFormat.UNSUPPORTED -> {
+                                    AttachmentViewerState.UnsupportedFormat(
+                                        attachment = attachment,
+                                        reason = "Preview for format '${attachment.mimeType}' is restricted in-memory."
+                                    )
+                                }
+                            }
+                        }
+                    } finally {
+                        bytes.fill(0)
+                    }
+
+                    if (isStale() || candidateState == null) {
+                        decodedBitmap?.let { bmp ->
+                            runCatching {
+                                if (!bmp.isRecycled) bmp.recycle()
+                            }
+                        }
+                        decodedBitmap = null
+                        if (generation == activeAttachmentGeneration && isSessionLocked()) {
+                            dismissAttachmentViewer()
+                        }
+                        return@launch
+                    }
+
+                    _activeAttachmentState.value = candidateState
+                    if (candidateState is AttachmentViewerState.TextPreview || candidateState is AttachmentViewerState.ImagePreview) {
+                        auditLogService?.logEvent(
+                            eventType = AuditEventType.EMAIL_ATTACHMENT_OPENED,
+                            description = "Opened encrypted attachment: ${attachment.filename}",
+                            severity = AuditLogSeverity.INFO
+                        )
+                    }
+                } else {
+                    if (!isStale()) {
+                        _activeAttachmentState.value = AttachmentViewerState.Error(
+                            attachment = attachment,
+                            message = "Could not retrieve attachment data: ${result.exceptionOrNull()?.message ?: "Item not found"}"
+                        )
+                    }
+                }
+            } catch (e: CancellationException) {
+                decodedBitmap?.let { bmp -> runCatching { if (!bmp.isRecycled) bmp.recycle() } }
+                throw e
+            } catch (_: OutOfMemoryError) {
+                decodedBitmap?.let { bmp -> runCatching { if (!bmp.isRecycled) bmp.recycle() } }
+                if (generation == activeAttachmentGeneration && !isStale()) {
+                    _activeAttachmentState.value = AttachmentViewerState.Error(
+                        attachment = attachment,
+                        message = "Image is too large to display safely in memory."
+                    )
+                }
+            } catch (e: Exception) {
+                decodedBitmap?.let { bmp -> runCatching { if (!bmp.isRecycled) bmp.recycle() } }
+                if (generation == activeAttachmentGeneration && !isStale()) {
+                    _activeAttachmentState.value = AttachmentViewerState.Error(
+                        attachment = attachment,
+                        message = "Error loading attachment: ${e.message ?: "Unknown error"}"
+                    )
+                }
             }
         }
+    }
+
+    fun dismissAttachmentViewer() {
+        activeAttachmentGeneration++
+        attachmentLoadJob?.cancel()
+        attachmentLoadJob = null
+        val currentState = _activeAttachmentState.value
+        if (currentState is AttachmentViewerState.ImagePreview) {
+            try {
+                if (!currentState.bitmap.isRecycled) {
+                    currentState.bitmap.recycle()
+                }
+            } catch (_: Exception) {}
+        }
+        _activeAttachmentState.value = null
     }
 
     fun toggleFavorite(item: BaseVaultItem) {
@@ -463,6 +675,9 @@ class EmailVaultViewModel(
                 auditLogService = auditLogService
             )
 
+            val sessionManager = SessionManager.getInstance(context.applicationContext)
+            val securityPreferences = SecurityPreferences(context.applicationContext)
+
             return EmailVaultViewModel(
                 emailImportService = emailImportService,
                 storageRepository = storageRepository,
@@ -473,7 +688,9 @@ class EmailVaultViewModel(
                 exportService = exportService,
                 encryptionService = encryptionService,
                 integrityService = integrityService,
-                auditLogService = auditLogService
+                auditLogService = auditLogService,
+                sessionManager = sessionManager,
+                securityPreferences = securityPreferences
             ) as T
         }
     }

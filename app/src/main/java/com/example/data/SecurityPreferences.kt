@@ -7,41 +7,58 @@ import com.example.security.KeystoreHelper
 /**
  * Manages encrypted persistent storage for onboarding state and security metadata using Android Keystore.
  */
-class SecurityPreferences(context: Context) {
+class SecurityPreferences internal constructor(
+    private val prefs: SharedPreferences,
+    private val encryptor: (String) -> String = { KeystoreHelper.encrypt(it) },
+    private val decryptor: (String) -> KeystoreHelper.DecryptionResult = { KeystoreHelper.decrypt(it) }
+) {
 
-    private val prefs: SharedPreferences = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    constructor(context: Context) : this(
+        prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    )
 
     var isOnboardingCompleted: Boolean
         get() = prefs.getBoolean(KEY_ONBOARDING_COMPLETED, false)
         set(value) = prefs.edit().putBoolean(KEY_ONBOARDING_COMPLETED, value).apply()
 
     var recoveryEmail: String
-        get() = KeystoreHelper.decrypt(prefs.getString(KEY_RECOVERY_EMAIL_ENC, "") ?: "")
+        get() = decryptStringOrDefault(KEY_RECOVERY_EMAIL_ENC, "")
         set(value) {
-            val encrypted = KeystoreHelper.encrypt(value)
+            val encrypted = encryptor(value)
             prefs.edit().putString(KEY_RECOVERY_EMAIL_ENC, encrypted).apply()
         }
 
     var pinSalt: String
-        get() = KeystoreHelper.decrypt(prefs.getString(KEY_PIN_SALT_ENC, "") ?: "")
+        get() = decryptStringOrDefault(KEY_PIN_SALT_ENC, "")
         set(value) {
-            val encrypted = KeystoreHelper.encrypt(value)
+            val encrypted = encryptor(value)
             prefs.edit().putString(KEY_PIN_SALT_ENC, encrypted).apply()
         }
 
     var pinHash: String
-        get() = KeystoreHelper.decrypt(prefs.getString(KEY_PIN_HASH_ENC, "") ?: "")
+        get() = decryptStringOrDefault(KEY_PIN_HASH_ENC, "")
         set(value) {
-            val encrypted = KeystoreHelper.encrypt(value)
+            val encrypted = encryptor(value)
             prefs.edit().putString(KEY_PIN_HASH_ENC, encrypted).apply()
         }
 
     var totpSecret: String
-        get() = KeystoreHelper.decrypt(prefs.getString(KEY_TOTP_SECRET_ENC, "") ?: "")
+        get() = when (val result = getTotpSecretResult()) {
+            is KeystoreHelper.DecryptionResult.Success -> result.plaintext
+            is KeystoreHelper.DecryptionResult.Failure -> ""
+        }
         set(value) {
-            val encrypted = KeystoreHelper.encrypt(value)
+            val encrypted = encryptor(value)
             prefs.edit().putString(KEY_TOTP_SECRET_ENC, encrypted).apply()
         }
+
+    fun getTotpSecretResult(): KeystoreHelper.DecryptionResult {
+        val encrypted = prefs.getString(KEY_TOTP_SECRET_ENC, null)
+        if (encrypted.isNullOrBlank()) {
+            return KeystoreHelper.DecryptionResult.Failure.MissingOrEmpty
+        }
+        return decryptor(encrypted)
+    }
 
     var isTotpVerified: Boolean
         get() = prefs.getBoolean(KEY_TOTP_VERIFIED, false)
@@ -60,15 +77,18 @@ class SecurityPreferences(context: Context) {
 
     fun saveRecoveryCodes(codes: List<String>) {
         val joined = codes.joinToString(",")
-        val encrypted = KeystoreHelper.encrypt(joined)
+        val encrypted = encryptor(joined)
         prefs.edit().putString(KEY_RECOVERY_CODES_ENC, encrypted).apply()
     }
 
     fun getRecoveryCodes(): List<String> {
         val encrypted = prefs.getString(KEY_RECOVERY_CODES_ENC, "") ?: ""
-        val decrypted = KeystoreHelper.decrypt(encrypted)
-        if (decrypted.isEmpty()) return emptyList()
-        return decrypted.split(",")
+        return when (val result = decryptor(encrypted)) {
+            is KeystoreHelper.DecryptionResult.Success -> {
+                if (result.plaintext.isEmpty()) emptyList() else result.plaintext.split(",")
+            }
+            is KeystoreHelper.DecryptionResult.Failure -> emptyList()
+        }
     }
 
     var autoLockTimeoutSeconds: Int
@@ -99,12 +119,23 @@ class SecurityPreferences(context: Context) {
         get() {
             val encrypted = prefs.getString(KEY_RECENT_SEARCHES_JSON, "") ?: ""
             if (encrypted.isEmpty()) return "[]"
-            return KeystoreHelper.decrypt(encrypted)
+            return when (val result = decryptor(encrypted)) {
+                is KeystoreHelper.DecryptionResult.Success -> result.plaintext
+                is KeystoreHelper.DecryptionResult.Failure -> "[]"
+            }
         }
         set(value) {
-            val encrypted = KeystoreHelper.encrypt(value)
+            val encrypted = encryptor(value)
             prefs.edit().putString(KEY_RECENT_SEARCHES_JSON, encrypted).apply()
         }
+
+    private fun decryptStringOrDefault(key: String, defaultValue: String): String {
+        val encrypted = prefs.getString(key, "") ?: ""
+        return when (val result = decryptor(encrypted)) {
+            is KeystoreHelper.DecryptionResult.Success -> result.plaintext
+            is KeystoreHelper.DecryptionResult.Failure -> defaultValue
+        }
+    }
 
     /**
      * Resets all onboarding state to allow re-testing or re-configuring setup.

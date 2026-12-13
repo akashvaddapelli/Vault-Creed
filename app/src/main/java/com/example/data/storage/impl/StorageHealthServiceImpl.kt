@@ -7,6 +7,8 @@ import com.example.data.storage.db.VaultDao
 import com.example.data.storage.model.StorageHealthMetrics
 import com.example.data.storage.model.StorageHealthStatus
 import com.example.data.storage.model.VaultFileLifecycleState
+import com.example.ui.settings.RestoreRecoveryManager
+import com.example.ui.settings.StartupRecoveryBlockedException
 import java.io.File
 
 /**
@@ -40,6 +42,7 @@ class StorageHealthServiceImpl(
 
     override suspend fun getStorageHealthMetrics(): Result<StorageHealthMetrics> {
         return try {
+            RestoreRecoveryManager.ensureReconciledOrThrow(context.applicationContext)
             val allEntities = vaultDao.getAllItemsSync()
             val activeEntities = allEntities.filter { it.status == VaultItemStatus.ACTIVE.name }
             val trashedEntities = allEntities.filter { it.status == VaultItemStatus.TRASHED.name }
@@ -89,6 +92,8 @@ class StorageHealthServiceImpl(
                     healthStatus = status
                 )
             )
+        } catch (e: StartupRecoveryBlockedException) {
+            Result.failure(e)
         } catch (e: Exception) {
             Result.failure(e)
         }

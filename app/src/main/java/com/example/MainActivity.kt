@@ -2,13 +2,22 @@ package com.example
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.*
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.*
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.SecurityPreferences
+import com.example.security.EnforceSecureWindowFlag
+import com.example.security.ProtectedNavigationGuard
+import com.example.security.SessionManager
+import com.example.security.runVaultIdleTimeoutLoop
 import com.example.ui.dashboard.DashboardScreen
 import com.example.ui.launch.DiagnosticScreen
 import com.example.ui.launch.DiagnosticViewModel
@@ -21,6 +30,7 @@ import com.example.ui.vault.VaultHomeScreen
 import com.example.ui.vault.VaultPinScreen
 import com.example.ui.vault.VaultPinViewModel
 
+import com.example.ui.search.SearchNavigationDecision
 import com.example.ui.search.UniversalSearchScreen
 import com.example.ui.search.UniversalSearchViewModel
 import com.example.ui.search.SearchFilters
@@ -30,10 +40,34 @@ import com.example.ui.health.StorageHealthDashboardScreen
 import com.example.ui.health.StorageHealthDashboardViewModel
 import com.example.ui.audit.AuditCenterScreen
 import com.example.ui.audit.AuditCenterViewModel
-import com.example.data.model.BaseVaultItem
 import com.example.security.configureAppCheck
 import com.example.ui.ai.AiAssistantScreen
 import com.example.ui.ai.AiAssistantViewModel
+import com.example.data.storage.impl.ThumbnailServiceImpl
+import com.example.ui.settings.RestoreRecoveryManager
+import com.example.ui.vault.document.DocumentPreviewTempManager
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 enum class AppScreen {
     ONBOARDING,
@@ -49,6 +83,12 @@ enum class AppScreen {
     AI_ASSISTANT
 }
 
+private sealed interface PendingVaultDestination {
+    data object VaultHome : PendingVaultDestination
+    data class VaultCategory(val category: VaultCategoryType) : PendingVaultDestination
+    data class Search(val filters: SearchFilters = SearchFilters()) : PendingVaultDestination
+}
+
 class MainActivity : ComponentActivity() {
 
     private lateinit var securityPreferences: SecurityPreferences
@@ -60,61 +100,338 @@ class MainActivity : ComponentActivity() {
         configureAppCheck(this, intent)
 
         securityPreferences = SecurityPreferences(applicationContext)
+        val sessionManager = SessionManager.getInstance(applicationContext)
+
+        // B5/B23 Process-restart cleanup: purge any orphaned decrypted document preview temp files
+        // and thumbnail generation temp files left behind by a prior crash or process kill before opening vault UI.
+        DocumentPreviewTempManager.purgeAllPreviewTempFiles(applicationContext)
+        ThumbnailServiceImpl.purgeThumbnailTempFiles(applicationContext)
 
         // Lockout Check: If the app is opened within 30 seconds of an invalid TOTP attempt,
         // immediately terminate the activity without displaying any UI or notice.
         if (securityPreferences.isLockedOut()) {
+            sessionManager.lockApplicationSessionNow()
             finish()
             return
         }
 
+        // B16 Startup Crash Recovery: Reconcile any interrupted restore BEFORE Room or live vault
+        // consumers can open. On unrecoverable/ambiguous evidence, fail closed and preserve evidence.
+        val startupRecoveryResult = RestoreRecoveryManager.reconcileOnStartup(applicationContext)
+
         enableEdgeToEdge()
 
-        setContent {
-            AndroidHelperTheme {
-                val initialScreen = if (securityPreferences.isOnboardingCompleted) {
-                    AppScreen.DIAGNOSTIC
-                } else {
-                    AppScreen.ONBOARDING
+        if (startupRecoveryResult.isFailure) {
+            sessionManager.lockApplicationSessionNow()
+            sessionManager.lockVaultSessionNow()
+            setContent {
+                AndroidHelperTheme {
+                    Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(innerPadding)
+                                .padding(24.dp),
+                            verticalArrangement = Arrangement.Center,
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Warning,
+                                contentDescription = stringResource(R.string.recovery_blocked_title),
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(48.dp)
+                            )
+                            Spacer(modifier = Modifier.height(16.dp))
+                            Text(
+                                text = stringResource(R.string.recovery_blocked_title),
+                                style = MaterialTheme.typography.titleLarge,
+                                textAlign = TextAlign.Center
+                            )
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Text(
+                                text = stringResource(R.string.recovery_blocked_message),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
+                            )
+                            Spacer(modifier = Modifier.height(24.dp))
+                            Button(
+                                onClick = { finish() },
+                                modifier = Modifier.testTag("recovery_blocked_close_button")
+                            ) {
+                                Text(text = stringResource(R.string.recovery_blocked_close_app))
+                            }
+                        }
+                    }
                 }
+            }
+            return
+        }
 
-                var currentScreen by remember { mutableStateOf(initialScreen) }
+        setContent {
+            MainActivityContent(
+                applicationContext = applicationContext,
+                securityPreferences = securityPreferences,
+                sessionManager = sessionManager,
+                onRecreateActivity = { recreate() },
+                onClearViewModelStore = { viewModelStore.clear() }
+            )
+        }
+    }
+}
+
+@Composable
+internal fun MainActivityContent(
+    applicationContext: android.content.Context,
+    securityPreferences: SecurityPreferences,
+    sessionManager: SessionManager,
+    onRecreateActivity: () -> Unit = {},
+    onClearViewModelStore: () -> Unit = {},
+    diagnosticViewModelOverride: DiagnosticViewModel? = null,
+    vaultPinViewModelOverride: VaultPinViewModel? = null,
+    searchViewModelOverride: UniversalSearchViewModel? = null
+) {
+    AndroidHelperTheme {
+        val initialScreen = if (securityPreferences.isOnboardingCompleted) {
+            AppScreen.DIAGNOSTIC
+        } else {
+            AppScreen.ONBOARDING
+        }
+
+        var currentScreen by remember { mutableStateOf(initialScreen) }
                 var selectedVaultCategory by remember { mutableStateOf(VaultCategoryType.IMAGES) }
+                var pendingVaultDestination by remember {
+                    mutableStateOf<PendingVaultDestination>(PendingVaultDestination.VaultHome)
+                }
+                var openedCategoryFromDashboardSearch by remember { mutableStateOf(false) }
+                var lastDashboardSearchFilters by remember { mutableStateOf(SearchFilters()) }
+
+                val coroutineScope = rememberCoroutineScope()
+                val isAppSessionActive by sessionManager.isApplicationSessionActive.collectAsStateWithLifecycle()
+                val isVaultSessionActive by sessionManager.isVaultSessionActive.collectAsStateWithLifecycle()
+
+                var dbRebindEpoch by remember { mutableIntStateOf(0) }
 
                 val onboardingViewModel: OnboardingViewModel = viewModel(
+                    key = "onboarding_$dbRebindEpoch",
                     factory = OnboardingViewModel.Factory(applicationContext)
                 )
 
-                val diagnosticViewModel: DiagnosticViewModel = viewModel(
+                val diagnosticViewModel: DiagnosticViewModel = diagnosticViewModelOverride ?: viewModel(
+                    key = "diagnostic_$dbRebindEpoch",
                     factory = DiagnosticViewModel.Factory(applicationContext)
                 )
 
-                val vaultPinViewModel: VaultPinViewModel = viewModel(
+                val vaultPinViewModel: VaultPinViewModel = vaultPinViewModelOverride ?: viewModel(
+                    key = "vault_pin_$dbRebindEpoch",
                     factory = VaultPinViewModel.Factory(applicationContext)
                 )
 
-                val searchViewModel: UniversalSearchViewModel = viewModel(
+                val searchViewModel: UniversalSearchViewModel = searchViewModelOverride ?: viewModel(
+                    key = "search_$dbRebindEpoch",
                     factory = UniversalSearchViewModel.Factory(applicationContext)
                 )
 
                 val settingsViewModel: SettingsViewModel = viewModel(
+                    key = "settings_$dbRebindEpoch",
                     factory = SettingsViewModel.Factory(applicationContext)
                 )
 
                 val healthViewModel: StorageHealthDashboardViewModel = viewModel(
+                    key = "health_$dbRebindEpoch",
                     factory = StorageHealthDashboardViewModel.Factory(applicationContext)
                 )
 
                 val auditViewModel: AuditCenterViewModel = viewModel(
+                    key = "audit_$dbRebindEpoch",
                     factory = AuditCenterViewModel.Factory(applicationContext)
                 )
 
                 val aiAssistantViewModel: AiAssistantViewModel = viewModel(
+                    key = "ai_assistant_$dbRebindEpoch",
                     factory = AiAssistantViewModel.Factory(applicationContext)
                 )
 
+                val lifecycleOwner = LocalLifecycleOwner.current
+                var lifecycleValidationTick by remember { mutableIntStateOf(0) }
+
+                DisposableEffect(lifecycleOwner, sessionManager, searchViewModel) {
+                    val observer = LifecycleEventObserver { _, event ->
+                        when (event) {
+                            Lifecycle.Event.ON_STOP -> {
+                                DocumentPreviewTempManager.purgeAllPreviewTempFiles(applicationContext)
+                                sessionManager.recordAppBackgrounded()
+                                searchViewModel.onAppBackgrounded()
+                                lifecycleValidationTick++
+                            }
+                            Lifecycle.Event.ON_START,
+                            Lifecycle.Event.ON_RESUME -> {
+                                sessionManager.validateSessionOnForeground(
+                                    autoLockTimeoutSeconds = securityPreferences.autoLockTimeoutSeconds,
+                                    sessionTimeoutSeconds = securityPreferences.sessionTimeoutSeconds
+                                )
+                                searchViewModel.checkSessionValidity()
+                                lifecycleValidationTick++
+                            }
+                            else -> Unit
+                        }
+                    }
+                    lifecycleOwner.lifecycle.addObserver(observer)
+                    onDispose {
+                        lifecycleOwner.lifecycle.removeObserver(observer)
+                    }
+                }
+
+                // Force dynamic route resolution across recomposition, session flow updates, and lifecycle checks.
+                @Suppress("UNUSED_EXPRESSION")
+                isAppSessionActive
+                @Suppress("UNUSED_EXPRESSION")
+                isVaultSessionActive
+                @Suppress("UNUSED_EXPRESSION")
+                lifecycleValidationTick
+
+                val effectiveScreen = ProtectedNavigationGuard.resolveScreen(
+                    requestedScreen = currentScreen,
+                    sessionManager = sessionManager,
+                    sessionTimeoutSeconds = securityPreferences.sessionTimeoutSeconds
+                )
+
+                if (ProtectedNavigationGuard.isProtectedVaultDestination(effectiveScreen)) {
+                    EnforceSecureWindowFlag("MainActivityProtectedRoute")
+                }
+
+                // Enforce foreground idle timeout on VAULT_HOME / VAULT_CATEGORY without duplicating
+                // UniversalSearchViewModel's own one-shot timer when SEARCH is active.
+                LaunchedEffect(effectiveScreen, isVaultSessionActive, lifecycleValidationTick) {
+                    if (
+                        isVaultSessionActive &&
+                        (effectiveScreen == AppScreen.VAULT_HOME || effectiveScreen == AppScreen.VAULT_CATEGORY)
+                    ) {
+                        runVaultIdleTimeoutLoop(
+                            sessionManager = sessionManager,
+                            sessionTimeoutSecondsProvider = { securityPreferences.sessionTimeoutSeconds },
+                            onTimedOut = {
+                                DocumentPreviewTempManager.purgeAllPreviewTempFiles(applicationContext)
+                                runCatching { sessionManager.lockVaultSessionNow() }
+                                lifecycleValidationTick++
+                            }
+                        )
+                    }
+                }
+
+                LaunchedEffect(isAppSessionActive) {
+                    if (isAppSessionActive && (currentScreen == AppScreen.DIAGNOSTIC || currentScreen == AppScreen.ONBOARDING)) {
+                        currentScreen = AppScreen.DASHBOARD
+                    }
+                }
+
+                LaunchedEffect(currentScreen, effectiveScreen, lifecycleValidationTick) {
+                    if (effectiveScreen != currentScreen) {
+                        if (effectiveScreen == AppScreen.VAULT_PIN) {
+                            pendingVaultDestination = when (currentScreen) {
+                                AppScreen.SEARCH -> PendingVaultDestination.Search(lastDashboardSearchFilters)
+                                AppScreen.VAULT_CATEGORY -> PendingVaultDestination.VaultCategory(selectedVaultCategory)
+                                else -> PendingVaultDestination.VaultHome
+                            }
+                            vaultPinViewModel.resetPinState()
+                        } else if (effectiveScreen == AppScreen.DIAGNOSTIC) {
+                            pendingVaultDestination = PendingVaultDestination.VaultHome
+                            openedCategoryFromDashboardSearch = false
+                            lastDashboardSearchFilters = SearchFilters()
+                            diagnosticViewModel.checkLockoutStatus()
+                        }
+                        if (effectiveScreen == AppScreen.DIAGNOSTIC || effectiveScreen == AppScreen.VAULT_PIN) {
+                            searchViewModel.clearSearchSessionState()
+                        }
+                        currentScreen = effectiveScreen
+                    }
+                }
+
+                fun lockVaultToDashboard() {
+                    DocumentPreviewTempManager.purgeAllPreviewTempFiles(applicationContext)
+                    searchViewModel.clearSearchSessionState()
+                    sessionManager.lockVaultSessionNow()
+                    coroutineScope.launch { sessionManager.invalidateVaultSession() }
+                    vaultPinViewModel.resetPinState()
+                    pendingVaultDestination = PendingVaultDestination.VaultHome
+                    openedCategoryFromDashboardSearch = false
+                    lastDashboardSearchFilters = SearchFilters()
+                    currentScreen = AppScreen.DASHBOARD
+                }
+
+                fun lockAppToDiagnostic() {
+                    DocumentPreviewTempManager.purgeAllPreviewTempFiles(applicationContext)
+                    searchViewModel.clearSearchSessionState()
+                    sessionManager.lockApplicationSessionNow()
+                    coroutineScope.launch { sessionManager.invalidateApplicationSession() }
+                    vaultPinViewModel.resetPinState()
+                    pendingVaultDestination = PendingVaultDestination.VaultHome
+                    openedCategoryFromDashboardSearch = false
+                    lastDashboardSearchFilters = SearchFilters()
+                    diagnosticViewModel.checkLockoutStatus()
+                    currentScreen = AppScreen.DIAGNOSTIC
+                }
+
+                fun navigateBackFromVaultCategory() {
+                    if (openedCategoryFromDashboardSearch) {
+                        openedCategoryFromDashboardSearch = false
+                        searchViewModel.setFilters(lastDashboardSearchFilters)
+                        currentScreen = ProtectedNavigationGuard.resolveScreen(
+                            requestedScreen = AppScreen.SEARCH,
+                            sessionManager = sessionManager,
+                            sessionTimeoutSeconds = securityPreferences.sessionTimeoutSeconds
+                        )
+                    } else {
+                        currentScreen = ProtectedNavigationGuard.resolveScreen(
+                            requestedScreen = AppScreen.VAULT_HOME,
+                            sessionManager = sessionManager,
+                            sessionTimeoutSeconds = securityPreferences.sessionTimeoutSeconds
+                        )
+                    }
+                }
+
+                val handleBackNavigation = effectiveScreen == AppScreen.VAULT_CATEGORY ||
+                    effectiveScreen == AppScreen.VAULT_HOME ||
+                    effectiveScreen == AppScreen.SEARCH ||
+                    effectiveScreen == AppScreen.VAULT_PIN ||
+                    effectiveScreen == AppScreen.SETTINGS ||
+                    effectiveScreen == AppScreen.STORAGE_HEALTH ||
+                    effectiveScreen == AppScreen.AUDIT_CENTER
+
+                BackHandler(enabled = handleBackNavigation) {
+                    when (effectiveScreen) {
+                        AppScreen.VAULT_CATEGORY -> navigateBackFromVaultCategory()
+                        AppScreen.VAULT_HOME,
+                        AppScreen.SEARCH -> lockVaultToDashboard()
+                        AppScreen.VAULT_PIN -> {
+                            vaultPinViewModel.resetPinState()
+                            pendingVaultDestination = PendingVaultDestination.VaultHome
+                            openedCategoryFromDashboardSearch = false
+                            lastDashboardSearchFilters = SearchFilters()
+                            currentScreen = ProtectedNavigationGuard.resolveScreen(
+                                requestedScreen = AppScreen.DASHBOARD,
+                                sessionManager = sessionManager,
+                                sessionTimeoutSeconds = securityPreferences.sessionTimeoutSeconds
+                            )
+                        }
+                        AppScreen.SETTINGS,
+                        AppScreen.STORAGE_HEALTH,
+                        AppScreen.AUDIT_CENTER -> {
+                            currentScreen = ProtectedNavigationGuard.resolveScreen(
+                                requestedScreen = AppScreen.DASHBOARD,
+                                sessionManager = sessionManager,
+                                sessionTimeoutSeconds = securityPreferences.sessionTimeoutSeconds
+                            )
+                        }
+                        AppScreen.ONBOARDING,
+                        AppScreen.DIAGNOSTIC,
+                        AppScreen.DASHBOARD,
+                        AppScreen.AI_ASSISTANT -> Unit
+                    }
+                }
+
                 AnimatedContent(
-                    targetState = currentScreen,
+                    targetState = effectiveScreen,
                     transitionSpec = {
                         fadeIn(animationSpec = tween(400)) togetherWith fadeOut(animationSpec = tween(400))
                     },
@@ -134,6 +451,9 @@ class MainActivity : ComponentActivity() {
                             DiagnosticScreen(
                                 viewModel = diagnosticViewModel,
                                 onSuccessAuthenticated = {
+                                    if (!sessionManager.hasValidApplicationSession()) {
+                                        sessionManager.startApplicationSession()
+                                    }
                                     currentScreen = AppScreen.DASHBOARD
                                 }
                             )
@@ -141,10 +461,12 @@ class MainActivity : ComponentActivity() {
                         AppScreen.DASHBOARD -> {
                             DashboardScreen(
                                 onLockClicked = {
-                                    diagnosticViewModel.checkLockoutStatus()
-                                    currentScreen = AppScreen.DIAGNOSTIC
+                                    lockAppToDiagnostic()
                                 },
                                 onOpenVault = {
+                                    openedCategoryFromDashboardSearch = false
+                                    lastDashboardSearchFilters = SearchFilters()
+                                    pendingVaultDestination = PendingVaultDestination.VaultHome
                                     vaultPinViewModel.resetPinState()
                                     currentScreen = AppScreen.VAULT_PIN
                                 },
@@ -153,12 +475,20 @@ class MainActivity : ComponentActivity() {
                                     currentScreen = AppScreen.STORAGE_HEALTH
                                 },
                                 onOpenFavoritesSearch = {
-                                    searchViewModel.setFilters(SearchFilters(isFavoriteOnly = true))
-                                    currentScreen = AppScreen.SEARCH
+                                    val favFilters = SearchFilters(isFavoriteOnly = true)
+                                    openedCategoryFromDashboardSearch = false
+                                    lastDashboardSearchFilters = favFilters
+                                    pendingVaultDestination = PendingVaultDestination.Search(favFilters)
+                                    vaultPinViewModel.resetPinState()
+                                    currentScreen = AppScreen.VAULT_PIN
                                 },
                                 onOpenRecentsSearch = {
-                                    searchViewModel.setFilters(SearchFilters(isRecentlyViewedOnly = true))
-                                    currentScreen = AppScreen.SEARCH
+                                    val recentFilters = SearchFilters(isRecentlyViewedOnly = true)
+                                    openedCategoryFromDashboardSearch = false
+                                    lastDashboardSearchFilters = recentFilters
+                                    pendingVaultDestination = PendingVaultDestination.Search(recentFilters)
+                                    vaultPinViewModel.resetPinState()
+                                    currentScreen = AppScreen.VAULT_PIN
                                 },
                                 onOpenSettings = {
                                     currentScreen = AppScreen.SETTINGS
@@ -175,10 +505,31 @@ class MainActivity : ComponentActivity() {
                             VaultPinScreen(
                                 viewModel = vaultPinViewModel,
                                 onSuccessUnlocked = {
-                                    currentScreen = AppScreen.VAULT_HOME
+                                    if (!sessionManager.hasValidVaultSession(securityPreferences.sessionTimeoutSeconds)) {
+                                        sessionManager.startVaultSession()
+                                    }
+                                    val destination = pendingVaultDestination
+                                    pendingVaultDestination = PendingVaultDestination.VaultHome
+                                    val targetScreen = when (destination) {
+                                        PendingVaultDestination.VaultHome -> AppScreen.VAULT_HOME
+                                        is PendingVaultDestination.VaultCategory -> {
+                                            selectedVaultCategory = destination.category
+                                            AppScreen.VAULT_CATEGORY
+                                        }
+                                        is PendingVaultDestination.Search -> {
+                                            searchViewModel.setFilters(destination.filters)
+                                            AppScreen.SEARCH
+                                        }
+                                    }
+                                    currentScreen = ProtectedNavigationGuard.resolveScreen(
+                                        requestedScreen = targetScreen,
+                                        sessionManager = sessionManager,
+                                        sessionTimeoutSeconds = securityPreferences.sessionTimeoutSeconds
+                                    )
                                 },
                                 onCancelBack = {
                                     vaultPinViewModel.resetPinState()
+                                    pendingVaultDestination = PendingVaultDestination.VaultHome
                                     currentScreen = AppScreen.DASHBOARD
                                 }
                             )
@@ -186,32 +537,85 @@ class MainActivity : ComponentActivity() {
                         AppScreen.VAULT_HOME -> {
                             VaultHomeScreen(
                                 onCategorySelected = { category ->
-                                    selectedVaultCategory = category
-                                    currentScreen = AppScreen.VAULT_CATEGORY
+                                    openedCategoryFromDashboardSearch = false
+                                    if (sessionManager.hasValidVaultSession(securityPreferences.sessionTimeoutSeconds)) {
+                                        selectedVaultCategory = category
+                                        currentScreen = AppScreen.VAULT_CATEGORY
+                                    } else {
+                                        pendingVaultDestination = PendingVaultDestination.VaultCategory(category)
+                                        vaultPinViewModel.resetPinState()
+                                        currentScreen = ProtectedNavigationGuard.resolveScreen(
+                                            requestedScreen = AppScreen.VAULT_CATEGORY,
+                                            sessionManager = sessionManager,
+                                            sessionTimeoutSeconds = securityPreferences.sessionTimeoutSeconds
+                                        )
+                                    }
                                 },
                                 onLockVault = {
-                                    vaultPinViewModel.resetPinState()
-                                    currentScreen = AppScreen.DASHBOARD
-                                }
+                                    lockVaultToDashboard()
+                                },
+                                sessionManager = sessionManager,
+                                securityPreferences = securityPreferences
                             )
                         }
                         AppScreen.VAULT_CATEGORY -> {
                             CategoryDetailScreen(
                                 categoryType = selectedVaultCategory,
                                 onBackClicked = {
-                                    currentScreen = AppScreen.VAULT_HOME
-                                }
+                                    navigateBackFromVaultCategory()
+                                },
+                                onAuthRequired = {
+                                    pendingVaultDestination = PendingVaultDestination.VaultCategory(selectedVaultCategory)
+                                    vaultPinViewModel.resetPinState()
+                                    currentScreen = ProtectedNavigationGuard.resolveScreen(
+                                        requestedScreen = AppScreen.VAULT_CATEGORY,
+                                        sessionManager = sessionManager,
+                                        sessionTimeoutSeconds = securityPreferences.sessionTimeoutSeconds
+                                    )
+                                },
+                                sessionManagerOverride = sessionManager,
+                                securityPreferencesOverride = securityPreferences
                             )
                         }
                         AppScreen.SEARCH -> {
                             UniversalSearchScreen(
                                 viewModel = searchViewModel,
                                 onBackClicked = {
-                                    currentScreen = AppScreen.DASHBOARD
+                                    lockVaultToDashboard()
                                 },
                                 onNavigateToItem = { item ->
-                                    selectedVaultCategory = item.category
-                                    currentScreen = AppScreen.VAULT_CATEGORY
+                                    when (val decision = searchViewModel.authorizeResultNavigation(item)) {
+                                        is SearchNavigationDecision.Authorized -> {
+                                            openedCategoryFromDashboardSearch = true
+                                            selectedVaultCategory = decision.item.category
+                                            currentScreen = ProtectedNavigationGuard.resolveScreen(
+                                                requestedScreen = AppScreen.VAULT_CATEGORY,
+                                                sessionManager = sessionManager,
+                                                sessionTimeoutSeconds = securityPreferences.sessionTimeoutSeconds
+                                            )
+                                        }
+                                        SearchNavigationDecision.RequiresVaultPin -> {
+                                            pendingVaultDestination = PendingVaultDestination.VaultCategory(item.category)
+                                            vaultPinViewModel.resetPinState()
+                                            currentScreen = AppScreen.VAULT_PIN
+                                        }
+                                        SearchNavigationDecision.RequiresAppAuth -> {
+                                            lockAppToDiagnostic()
+                                        }
+                                    }
+                                },
+                                onRequireVaultUnlock = {
+                                    pendingVaultDestination = PendingVaultDestination.Search(lastDashboardSearchFilters)
+                                    searchViewModel.clearSearchSessionState()
+                                    vaultPinViewModel.resetPinState()
+                                    currentScreen = ProtectedNavigationGuard.resolveScreen(
+                                        requestedScreen = AppScreen.SEARCH,
+                                        sessionManager = sessionManager,
+                                        sessionTimeoutSeconds = securityPreferences.sessionTimeoutSeconds
+                                    )
+                                },
+                                onRequireAppAuth = {
+                                    lockAppToDiagnostic()
                                 }
                             )
                         }
@@ -220,6 +624,16 @@ class MainActivity : ComponentActivity() {
                                 viewModel = settingsViewModel,
                                 onBackClicked = {
                                     currentScreen = AppScreen.DASHBOARD
+                                },
+                                onRestoreCompleted = {
+                                    lockAppToDiagnostic()
+                                    onClearViewModelStore()
+                                    dbRebindEpoch++
+                                    onRecreateActivity()
+                                },
+                                onRestoreDatabaseRebound = {
+                                    onClearViewModelStore()
+                                    dbRebindEpoch++
                                 }
                             )
                         }
@@ -251,5 +665,3 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-    }
-}

@@ -1,5 +1,6 @@
 package com.example.ui.search
 
+import android.content.Context
 import androidx.compose.animation.*
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -22,8 +23,12 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.data.model.BaseVaultItem
 import com.example.data.model.VaultCategoryType
+import com.example.security.EnforceSecureWindowFlag
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -33,8 +38,11 @@ import java.util.Locale
 fun UniversalSearchScreen(
     viewModel: UniversalSearchViewModel,
     onBackClicked: () -> Unit,
-    onNavigateToItem: (BaseVaultItem) -> Unit
+    onNavigateToItem: (BaseVaultItem) -> Unit,
+    onRequireVaultUnlock: () -> Unit = onBackClicked,
+    onRequireAppAuth: () -> Unit = onBackClicked
 ) {
+    val isSearchAuthorized by viewModel.isSearchAuthorized.collectAsState()
     val searchQuery by viewModel.searchQuery.collectAsState()
     val filters by viewModel.filters.collectAsState()
     val sortOption by viewModel.sortOption.collectAsState()
@@ -44,6 +52,50 @@ fun UniversalSearchScreen(
     val isLoading by viewModel.isLoading.collectAsState()
 
     var showFiltersPanel by remember { mutableStateOf(false) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    EnforceSecureWindowFlag("UniversalSearchScreen")
+
+    DisposableEffect(viewModel) {
+        onDispose {
+            viewModel.onSearchScreenDisposed()
+        }
+    }
+
+    DisposableEffect(lifecycleOwner, viewModel) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_STOP -> {
+                    viewModel.onAppBackgrounded()
+                }
+                Lifecycle.Event.ON_START,
+                Lifecycle.Event.ON_RESUME -> {
+                    if (!viewModel.onAppForegrounded()) {
+                        if (!viewModel.hasValidApplicationSession()) {
+                            onRequireAppAuth()
+                        } else {
+                            onRequireVaultUnlock()
+                        }
+                    }
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        if (!viewModel.checkSessionValidity()) {
+            if (!viewModel.hasValidApplicationSession()) {
+                onRequireAppAuth()
+            } else {
+                onRequireVaultUnlock()
+            }
+        }
+    }
 
     Scaffold(
         topBar = {
@@ -74,6 +126,44 @@ fun UniversalSearchScreen(
                 .fillMaxSize()
                 .padding(paddingValues)
         ) {
+            if (!isSearchAuthorized) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(24.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Lock,
+                            contentDescription = "Vault authentication required",
+                            modifier = Modifier.size(56.dp),
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = "Vault Authentication Required",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Unlock your vault session to search and view protected items.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Button(
+                            onClick = onRequireVaultUnlock,
+                            modifier = Modifier.testTag("search_unlock_vault_btn")
+                        ) {
+                            Text("Unlock Vault")
+                        }
+                    }
+                }
+                return@Column
+            }
+
             // Search Input Row
             OutlinedTextField(
                 value = searchQuery,
@@ -252,8 +342,11 @@ fun UniversalSearchScreen(
                             SearchResultItemCard(
                                 item = item,
                                 onClick = {
-                                    viewModel.addRecentSearch(searchQuery)
-                                    onNavigateToItem(item)
+                                    when (val decision = viewModel.authorizeResultNavigation(item)) {
+                                        is SearchNavigationDecision.Authorized -> onNavigateToItem(decision.item)
+                                        SearchNavigationDecision.RequiresVaultPin -> onRequireVaultUnlock()
+                                        SearchNavigationDecision.RequiresAppAuth -> onRequireAppAuth()
+                                    }
                                 }
                             )
                         }

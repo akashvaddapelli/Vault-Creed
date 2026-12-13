@@ -1,5 +1,6 @@
 package com.example.ui.vault.password
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -69,6 +70,21 @@ fun PasswordVaultScreen(
     var editingItem by remember { mutableStateOf<VaultItemPayload.Password?>(null) }
 
     var confirmDialogAction by remember { mutableStateOf<String?>(null) }
+
+    BackHandler(
+        enabled = (isSelectionMode || isSearchExpanded) &&
+            selectedDetailItem == null &&
+            !showEditorDialog &&
+            !showHealthDashboard &&
+            confirmDialogAction == null
+    ) {
+        if (isSelectionMode) {
+            viewModel.clearSelection()
+        } else if (isSearchExpanded) {
+            isSearchExpanded = false
+            viewModel.setSearchQuery("")
+        }
+    }
 
     val snackbarHostState = remember { SnackbarHostState() }
 

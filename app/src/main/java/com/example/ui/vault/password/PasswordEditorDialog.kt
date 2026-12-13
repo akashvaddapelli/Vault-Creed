@@ -18,6 +18,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -27,6 +28,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
+import com.example.data.SecurityPreferences
 import com.example.data.model.VaultItemPayload
 import com.example.data.vault.password.ExpiryOption
 import com.example.data.vault.password.PasswordCategory
@@ -36,6 +38,8 @@ import com.example.data.vault.password.PasswordGeneratorOptions
 import com.example.data.vault.password.PasswordStrengthEvaluator
 import com.example.data.vault.password.PasswordStrengthLevel
 import com.example.data.vault.password.WebsiteUrlValidator
+import com.example.security.SessionManager
+import com.example.security.refreshVaultSessionOnInteraction
 
 /**
  * Material 3 Password Editor & Generator Dialog.
@@ -110,6 +114,9 @@ fun PasswordEditorDialog(
     }
 
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    val context = LocalContext.current
+    val sessionManager = remember(context) { SessionManager.getInstance(context.applicationContext) }
+    val securityPreferences = remember(context) { SecurityPreferences(context.applicationContext) }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -123,6 +130,9 @@ fun PasswordEditorDialog(
                 .fillMaxWidth(0.94f)
                 .fillMaxHeight(0.92f)
                 .clip(RoundedCornerShape(24.dp))
+                .refreshVaultSessionOnInteraction(sessionManager) {
+                    securityPreferences.sessionTimeoutSeconds
+                }
                 .testTag("password_editor_dialog"),
             color = MaterialTheme.colorScheme.surface,
             tonalElevation = 8.dp

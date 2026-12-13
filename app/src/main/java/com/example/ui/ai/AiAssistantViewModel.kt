@@ -197,8 +197,7 @@ class AiAssistantViewModel(
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
             val appContext = context.applicationContext
-            val db = VaultDatabase.getInstance(appContext)
-            val healthService = StorageHealthServiceImpl(appContext, db.vaultDao())
+            val healthService = StorageHealthServiceImpl(appContext, VaultDatabase.liveVaultDao(appContext))
             val securityPreferences = SecurityPreferences(appContext)
             val aiService = GeminiSecurityAssistantServiceImpl()
             return AiAssistantViewModel(

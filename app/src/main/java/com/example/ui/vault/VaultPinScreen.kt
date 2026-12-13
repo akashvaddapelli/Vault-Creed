@@ -4,8 +4,10 @@ import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -17,11 +19,14 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.domain.PinValidator
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -80,15 +85,21 @@ fun VaultPinScreen(
             )
         }
     ) { innerPadding ->
-        Column(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .padding(horizontal = 24.dp)
-                .offset { IntOffset(shakeOffset.value.roundToInt(), 0) },
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.SpaceBetween
         ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = maxHeight)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 24.dp)
+                    .offset { IntOffset(shakeOffset.value.roundToInt(), 0) },
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.SpaceBetween
+            ) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier.padding(top = 16.dp)
@@ -131,23 +142,30 @@ fun VaultPinScreen(
                 Spacer(modifier = Modifier.height(28.dp))
 
                 // Masked PIN Dot Display
+                val enteredLength = uiState.pinInput.length
+                val displayDots = enteredLength.coerceIn(PinValidator.MIN_DIGITS, PinValidator.MAX_DIGITS)
+                val dotSize = if (displayDots > 8) 14.dp else 18.dp
+                val dotSpacing = if (displayDots > 8) 8.dp else 14.dp
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    horizontalArrangement = Arrangement.spacedBy(dotSpacing),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .testTag("vault_pin_dots_row")
+                        .semantics {
+                            contentDescription = "$enteredLength PIN digits entered"
+                        }
                 ) {
-                    val maxDots = maxOf(4, uiState.pinInput.length)
-                    val displayDots = minOf(6, maxOf(4, uiState.pinInput.length))
-
                     for (i in 0 until displayDots) {
-                        val isFilled = i < uiState.pinInput.length
+                        val isFilled = i < enteredLength
                         Box(
                             modifier = Modifier
-                                .size(18.dp)
+                                .size(dotSize)
                                 .clip(CircleShape)
                                 .background(
                                     if (isFilled) MaterialTheme.colorScheme.primary
                                     else MaterialTheme.colorScheme.outlineVariant
                                 )
+                                .testTag(if (isFilled) "vault_pin_dot_filled_$i" else "vault_pin_dot_empty_$i")
                         )
                     }
                 }
@@ -272,6 +290,7 @@ fun VaultPinScreen(
                     }
                 }
             }
+        }
         }
     }
 }

@@ -31,6 +31,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.SecureFlagPolicy
+import com.example.data.SecurityPreferences
 import com.example.data.model.BaseVaultItem
 import com.example.data.model.DocumentType
 import com.example.data.model.VaultItemPayload
@@ -39,8 +41,13 @@ import com.example.data.storage.contract.ExportService
 import com.example.data.storage.contract.SessionStorageService
 import com.example.data.storage.model.AuditEventType
 import com.example.data.storage.model.AuditLogSeverity
+import com.example.security.EnforceSecureWindowFlag
+import com.example.security.SessionManager
+import com.example.security.refreshVaultSessionOnInteraction
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.cancellation.CancellationException
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
@@ -91,13 +98,18 @@ fun SecureDocumentViewer(
     onExportRequested: () -> Unit = {}
 ) {
     val context = LocalContext.current
+    val sessionManager = remember(context) { SessionManager.getInstance(context.applicationContext) }
+    val securityPreferences = remember(context) { SecurityPreferences(context.applicationContext) }
     val item = payload.metadata
     val docType = payload.documentType
 
-    // Zero-Memory Wipe on Dismiss
+    EnforceSecureWindowFlag("SecureDocumentViewer")
+
+    // Zero-Memory Wipe on Dismiss & purge any lingering preview temp files
     DisposableEffect(decryptedBytes) {
         onDispose {
             decryptedBytes?.fill(0)
+            DocumentPreviewTempManager.purgeAllPreviewTempFiles(context)
         }
     }
 
@@ -106,12 +118,16 @@ fun SecureDocumentViewer(
         properties = DialogProperties(
             usePlatformDefaultWidth = false,
             dismissOnBackPress = true,
-            dismissOnClickOutside = false
+            dismissOnClickOutside = false,
+            securePolicy = SecureFlagPolicy.SecureOn
         )
     ) {
         Surface(
             modifier = Modifier
                 .fillMaxSize()
+                .refreshVaultSessionOnInteraction(sessionManager) {
+                    securityPreferences.sessionTimeoutSeconds
+                }
                 .testTag("secure_document_viewer_dialog"),
             color = MaterialTheme.colorScheme.background
         ) {
@@ -289,19 +305,34 @@ private fun PdfRendererView(bytes: ByteArray) {
     var offsetY by remember { mutableFloatStateOf(0f) }
     var showJumpDialog by remember { mutableStateOf(false) }
 
+    DisposableEffect(bytes) {
+        onDispose {
+            pageBitmaps.forEach { bitmap ->
+                if (!bitmap.isRecycled) {
+                    bitmap.recycle()
+                }
+            }
+            pageBitmaps.clear()
+            DocumentPreviewTempManager.purgeAllPreviewTempFiles(context)
+        }
+    }
+
     LaunchedEffect(bytes) {
         withContext(Dispatchers.IO) {
+            var tempFile: File? = null
+            var pfd: ParcelFileDescriptor? = null
+            var renderer: PdfRenderer? = null
             try {
-                val tempFile = File.createTempFile("pdf_render_", ".pdf", context.cacheDir)
-                tempFile.deleteOnExit()
-                FileOutputStream(tempFile).use { it.write(bytes) }
+                tempFile = DocumentPreviewTempManager.createPreviewTempFile(context, "pdf", ".pdf")
+                DocumentPreviewTempManager.writePreviewBytes(tempFile, bytes)
 
-                val pfd = ParcelFileDescriptor.open(tempFile, ParcelFileDescriptor.MODE_READ_ONLY)
-                val renderer = PdfRenderer(pfd)
+                pfd = ParcelFileDescriptor.open(tempFile, ParcelFileDescriptor.MODE_READ_ONLY)
+                renderer = PdfRenderer(pfd)
                 val count = renderer.pageCount
 
                 val renderedList = mutableListOf<Bitmap>()
                 for (i in 0 until count) {
+                    coroutineContext.ensureActive()
                     val page = renderer.openPage(i)
                     val width = page.width * 2
                     val height = page.height * 2
@@ -311,19 +342,20 @@ private fun PdfRendererView(bytes: ByteArray) {
                     page.close()
                 }
 
-                renderer.close()
-                pfd.close()
-                tempFile.delete()
-
                 withContext(Dispatchers.Main) {
                     pageBitmaps.clear()
                     pageBitmaps.addAll(renderedList)
                     currentPage = 0
                 }
             } catch (e: Exception) {
+                if (e is CancellationException) throw e
                 withContext(Dispatchers.Main) {
                     pdfError = "Failed to render PDF stream: ${e.localizedMessage}"
                 }
+            } finally {
+                try { renderer?.close() } catch (_: Exception) {}
+                try { pfd?.close() } catch (_: Exception) {}
+                DocumentPreviewTempManager.cleanupTempFile(tempFile)
             }
         }
     }
@@ -463,6 +495,7 @@ private fun PdfRendererView(bytes: ByteArray) {
         var pageInput by remember { mutableStateOf((currentPage + 1).toString()) }
         AlertDialog(
             onDismissRequest = { showJumpDialog = false },
+            properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
             title = { Text("Jump to Page") },
             text = {
                 OutlinedTextField(
@@ -716,12 +749,12 @@ private fun ApkInfoView(
     val item = payload.metadata
 
     val apkDetails = remember(bytes) {
+        var tempFile: File? = null
         try {
-            val tempFile = File.createTempFile("apk_inspect_", ".apk", context.cacheDir)
-            FileOutputStream(tempFile).use { it.write(bytes) }
+            tempFile = DocumentPreviewTempManager.createPreviewTempFile(context, "apk", ".apk")
+            DocumentPreviewTempManager.writePreviewBytes(tempFile, bytes)
             val pm = context.packageManager
             val pkgInfo = pm.getPackageArchiveInfo(tempFile.absolutePath, android.content.pm.PackageManager.GET_PERMISSIONS)
-            tempFile.delete()
             if (pkgInfo != null) {
                 val appInfo = pkgInfo.applicationInfo
                 val appLabel = appInfo?.let { pm.getApplicationLabel(it)?.toString() } ?: pkgInfo.packageName ?: "Android App"
@@ -748,7 +781,11 @@ private fun ApkInfoView(
                     permissions = permissions
                 )
             } else null
-        } catch (_: Exception) { null }
+        } catch (_: Exception) {
+            null
+        } finally {
+            DocumentPreviewTempManager.cleanupTempFile(tempFile)
+        }
     }
 
     Column(

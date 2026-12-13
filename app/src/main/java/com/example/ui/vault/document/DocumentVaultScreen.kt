@@ -1,6 +1,7 @@
 package com.example.ui.vault.document
 
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.*
@@ -72,6 +73,25 @@ fun DocumentVaultScreen(
     var isBulkCollectionDialogVisible by remember { mutableStateOf(false) }
     var labelDialogTarget by remember { mutableStateOf<VaultItemPayload.Document?>(null) }
     var isBulkLabelDialogVisible by remember { mutableStateOf(false) }
+
+    BackHandler(
+        enabled = (isSelectionMode || isSearchActive) &&
+            activeViewingItem == null &&
+            confirmationDialog == null &&
+            collectionDialogTarget == null &&
+            labelDialogTarget == null &&
+            !isBulkCollectionDialogVisible &&
+            !isBulkLabelDialogVisible &&
+            !isStatisticsVisible &&
+            importProgress == null
+    ) {
+        if (isSelectionMode) {
+            viewModel.clearSelection()
+        } else if (isSearchActive) {
+            isSearchActive = false
+            viewModel.setSearchQuery("")
+        }
+    }
 
     // SAF Document Picker Launcher
     val safDocumentPicker = rememberLauncherForActivityResult(

@@ -38,9 +38,21 @@ class StorageRepositoryImpl(
     ): Result<BaseVaultItem> {
         return try {
             val item = payload.metadata
-            val checksum = integrityService.calculateChecksum(rawBytes, item.checksumAlgorithm)
+            val rawAlgorithm = item.checksumAlgorithm
+            val algorithm = if (rawAlgorithm.isBlank()) {
+                IntegrityServiceImpl.CANONICAL_SHA256
+            } else {
+                IntegrityServiceImpl.normalizeAlgorithm(rawAlgorithm)
+                    ?: return Result.failure(
+                        StorageError.InvalidMetadata(
+                            "Unsupported checksum algorithm '$rawAlgorithm'. Only ${IntegrityServiceImpl.CANONICAL_SHA256} is permitted."
+                        )
+                    )
+            }
+            val checksum = integrityService.calculateChecksum(rawBytes, algorithm)
             val updatedMetadata = item.copy(
                 checksum = checksum,
+                checksumAlgorithm = algorithm,
                 sizeBytes = rawBytes.size.toLong(),
                 securityProfileVersion = encryptionService.getSecurityProfileVersion()
             )
@@ -57,9 +69,19 @@ class StorageRepositoryImpl(
 
             storageService.updateLifecycleState(item.id, VaultFileLifecycleState.AVAILABLE)
 
+            val updatedPayload = when (payload) {
+                is VaultItemPayload.Image -> payload.copy(metadata = updatedMetadata)
+                is VaultItemPayload.Video -> payload.copy(metadata = updatedMetadata)
+                is VaultItemPayload.Document -> payload.copy(metadata = updatedMetadata)
+                is VaultItemPayload.Password -> payload.copy(metadata = updatedMetadata)
+                is VaultItemPayload.Note -> payload.copy(metadata = updatedMetadata)
+                is VaultItemPayload.Email -> payload.copy(metadata = updatedMetadata)
+                is VaultItemPayload.Generic -> payload.copy(metadata = updatedMetadata)
+            }
+
             val metaImpl = metadataService as? MetadataServiceImpl
             if (metaImpl != null) {
-                metaImpl.saveMetadataWithPayload(payload)
+                metaImpl.saveMetadataWithPayload(updatedPayload)
             } else {
                 metadataService.saveMetadata(updatedMetadata)
             }

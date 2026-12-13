@@ -31,10 +31,13 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
+import com.example.data.SecurityPreferences
 import com.example.data.model.VaultItemPayload
 import com.example.data.vault.password.PasswordCollection
 import com.example.data.vault.password.PasswordExpiry
 import com.example.data.vault.password.PasswordHistoryEntry
+import com.example.security.SessionManager
+import com.example.security.refreshVaultSessionOnInteraction
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -67,6 +70,8 @@ fun PasswordDetailModal(
     onClose: () -> Unit
 ) {
     val context = LocalContext.current
+    val sessionManager = remember(context) { SessionManager.getInstance(context.applicationContext) }
+    val securityPreferences = remember(context) { SecurityPreferences(context.applicationContext) }
     var remainingSeconds by remember { mutableStateOf(15) }
     var isHistoryExpanded by remember { mutableStateOf(false) }
 
@@ -111,6 +116,9 @@ fun PasswordDetailModal(
                 .fillMaxWidth(0.92f)
                 .fillMaxHeight(0.88f)
                 .clip(RoundedCornerShape(24.dp))
+                .refreshVaultSessionOnInteraction(sessionManager) {
+                    securityPreferences.sessionTimeoutSeconds
+                }
                 .testTag("password_detail_dialog"),
             color = MaterialTheme.colorScheme.surface,
             tonalElevation = 8.dp

@@ -7,6 +7,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -19,6 +20,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -29,7 +31,9 @@ import java.io.File
 @Composable
 fun SettingsScreen(
     viewModel: SettingsViewModel,
-    onBackClicked: () -> Unit
+    onBackClicked: () -> Unit,
+    onRestoreCompleted: () -> Unit = onBackClicked,
+    onRestoreDatabaseRebound: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scrollState = rememberScrollState()
@@ -43,6 +47,8 @@ fun SettingsScreen(
 
     val isBackupActive by viewModel.isBackupInProgress.collectAsState()
     val isRestoreActive by viewModel.isRestoreInProgress.collectAsState()
+    val isPurgeActive by viewModel.isCachePurgeInProgress.collectAsState()
+    val isStorageOperationActive = isBackupActive || isRestoreActive || isPurgeActive
 
     // Dialog state controllers
     var showPinChangeDialog by remember { mutableStateOf(false) }
@@ -146,11 +152,20 @@ fun SettingsScreen(
             SettingsActionRow(
                 title = "Purge Decryption Caches",
                 subtitle = "Delete temporary image, pdf, and export file caches.",
-                actionLabel = "Purge",
+                actionLabel = if (isPurgeActive) "Purging..." else "Purge",
+                enabled = !isStorageOperationActive,
+                testTag = "settings_purge_caches_btn",
                 onClick = {
-                    val res = viewModel.clearCaches()
-                    if (res.isSuccess) {
-                        Toast.makeText(context, "Caches successfully cleared", Toast.LENGTH_SHORT).show()
+                    viewModel.clearCaches { res ->
+                        if (res.isSuccess) {
+                            Toast.makeText(context, "Caches successfully cleared", Toast.LENGTH_SHORT).show()
+                        } else {
+                            Toast.makeText(
+                                context,
+                                res.exceptionOrNull()?.message ?: "Cache purge blocked during active backup or restore.",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
                     }
                 }
             )
@@ -187,6 +202,7 @@ fun SettingsScreen(
                     title = "Export Secure Backup",
                     subtitle = "Saves password-protected encrypted zip of entire vault.",
                     actionLabel = "Backup",
+                    enabled = !isStorageOperationActive,
                     onClick = { showBackupDialog = true },
                     testTag = "settings_export_backup_btn"
                 )
@@ -195,6 +211,7 @@ fun SettingsScreen(
                     title = "Import & Restore Backup",
                     subtitle = "Restore database and payloads from a previous zip backup.",
                     actionLabel = "Restore",
+                    enabled = !isStorageOperationActive,
                     onClick = { showRestoreDialog = true },
                     testTag = "settings_import_restore_btn"
                 )
@@ -209,8 +226,16 @@ fun SettingsScreen(
         var confirmPin by remember { mutableStateOf("") }
         var pinError by remember { mutableStateOf<String?>(null) }
 
+        fun closeAndClearPinDialog() {
+            oldPin = ""
+            newPin = ""
+            confirmPin = ""
+            pinError = null
+            showPinChangeDialog = false
+        }
+
         AlertDialog(
-            onDismissRequest = { showPinChangeDialog = false },
+            onDismissRequest = { closeAndClearPinDialog() },
             title = { Text("Change Vault PIN", fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -218,34 +243,58 @@ fun SettingsScreen(
                     
                     OutlinedTextField(
                         value = oldPin,
-                        onValueChange = { oldPin = it },
+                        onValueChange = {
+                            oldPin = it.filter { ch -> ch.isDigit() }.take(PinValidator.MAX_DIGITS)
+                            pinError = null
+                        },
+                        modifier = Modifier.testTag("settings_old_pin_input"),
                         label = { Text("Old Vault PIN") },
                         visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                         singleLine = true
                     )
                     OutlinedTextField(
                         value = newPin,
-                        onValueChange = { newPin = it },
-                        label = { Text("New PIN (6-12 digits)") },
+                        onValueChange = {
+                            newPin = it.filter { ch -> ch.isDigit() }.take(PinValidator.MAX_DIGITS)
+                            pinError = null
+                        },
+                        modifier = Modifier.testTag("settings_new_pin_input"),
+                        label = { Text("New PIN (${PinValidator.MIN_DIGITS}-${PinValidator.MAX_DIGITS} digits)") },
                         visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        supportingText = {
+                            Text("${newPin.length}/${PinValidator.MAX_DIGITS} digits")
+                        },
                         singleLine = true,
                         isError = pinError != null
                     )
                     OutlinedTextField(
                         value = confirmPin,
-                        onValueChange = { confirmPin = it },
+                        onValueChange = {
+                            confirmPin = it.filter { ch -> ch.isDigit() }.take(PinValidator.MAX_DIGITS)
+                            pinError = null
+                        },
+                        modifier = Modifier.testTag("settings_confirm_pin_input"),
                         label = { Text("Confirm New PIN") },
                         visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                         singleLine = true
                     )
 
                     pinError?.let {
-                        Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall)
+                        Text(
+                            it,
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.testTag("settings_pin_error_text")
+                        )
                     }
                 }
             },
             confirmButton = {
                 Button(
+                    modifier = Modifier.testTag("settings_save_pin_button"),
                     onClick = {
                         val valErr = PinValidator.getPinError(newPin)
                         val confErr = PinValidator.getConfirmPinError(newPin, confirmPin)
@@ -257,8 +306,9 @@ fun SettingsScreen(
                             val res = viewModel.changePin(oldPin, newPin)
                             if (res.isSuccess) {
                                 Toast.makeText(context, "PIN successfully updated", Toast.LENGTH_SHORT).show()
-                                showPinChangeDialog = false
+                                closeAndClearPinDialog()
                             } else {
+                                oldPin = ""
                                 pinError = res.exceptionOrNull()?.message ?: "Update failed."
                             }
                         }
@@ -268,7 +318,10 @@ fun SettingsScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showPinChangeDialog = false }) {
+                TextButton(
+                    modifier = Modifier.testTag("settings_cancel_pin_button"),
+                    onClick = { closeAndClearPinDialog() }
+                ) {
                     Text("Cancel")
                 }
             }
@@ -280,7 +333,7 @@ fun SettingsScreen(
         var backupPassword by remember { mutableStateOf("") }
 
         AlertDialog(
-            onDismissRequest = { showBackupDialog = false },
+            onDismissRequest = { if (!isStorageOperationActive) showBackupDialog = false },
             title = { Text("Export Secure Backup", fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -289,6 +342,7 @@ fun SettingsScreen(
                         value = backupPassword,
                         onValueChange = { backupPassword = it },
                         label = { Text("Optional Backup Password") },
+                        enabled = !isStorageOperationActive,
                         visualTransformation = PasswordVisualTransformation(),
                         singleLine = true
                     )
@@ -296,6 +350,7 @@ fun SettingsScreen(
             },
             confirmButton = {
                 Button(
+                    enabled = !isStorageOperationActive,
                     onClick = {
                         val backupDir = File(context.getExternalFilesDir(null), "backups")
                         val backupFile = File(backupDir, "secure_vault_backup_${System.currentTimeMillis()}.zip")
@@ -309,11 +364,14 @@ fun SettingsScreen(
                         }
                     }
                 ) {
-                    Text("Generate Backup")
+                    Text(if (isBackupActive) "Exporting..." else "Generate Backup")
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showBackupDialog = false }) {
+                TextButton(
+                    enabled = !isStorageOperationActive,
+                    onClick = { showBackupDialog = false }
+                ) {
                     Text("Cancel")
                 }
             }
@@ -334,7 +392,7 @@ fun SettingsScreen(
         }
 
         AlertDialog(
-            onDismissRequest = { showRestoreDialog = false },
+            onDismissRequest = { if (!isStorageOperationActive) showRestoreDialog = false },
             title = { Text("Import & Restore Vault", fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -345,7 +403,10 @@ fun SettingsScreen(
                     } else {
                         var showFilesDropdown by remember { mutableStateOf(false) }
                         Box {
-                            OutlinedButton(onClick = { showFilesDropdown = true }) {
+                            OutlinedButton(
+                                enabled = !isStorageOperationActive,
+                                onClick = { showFilesDropdown = true }
+                            ) {
                                 Text(selectedFileName ?: "Choose Backup File")
                                 Icon(Icons.Default.ArrowDropDown, contentDescription = null)
                             }
@@ -367,6 +428,7 @@ fun SettingsScreen(
                         value = restorePassword,
                         onValueChange = { restorePassword = it },
                         label = { Text("Decryption Password") },
+                        enabled = !isStorageOperationActive,
                         visualTransformation = PasswordVisualTransformation(),
                         singleLine = true
                     )
@@ -374,26 +436,36 @@ fun SettingsScreen(
             },
             confirmButton = {
                 Button(
-                    enabled = selectedFileName != null,
+                    enabled = selectedFileName != null && !isStorageOperationActive,
+                    modifier = Modifier.testTag("restore_confirm_button"),
                     onClick = {
+                        val fileName = selectedFileName ?: return@Button
                         val backupDir = File(context.getExternalFilesDir(null), "backups")
-                        val fileToRestore = File(backupDir, selectedFileName!!)
-                        viewModel.importBackup(restorePassword, fileToRestore) { result ->
+                        val fileToRestore = File(backupDir, fileName)
+                        viewModel.importBackup(
+                            password = restorePassword,
+                            backupFile = fileToRestore,
+                            onDatabaseRebound = onRestoreDatabaseRebound
+                        ) { result ->
                             if (result.isSuccess) {
                                 Toast.makeText(context, "Restore completed successfully! Restarting vault.", Toast.LENGTH_LONG).show()
                                 showRestoreDialog = false
-                                onBackClicked()
+                                onRestoreCompleted()
                             } else {
                                 Toast.makeText(context, "Restore failed: ${result.exceptionOrNull()?.message}", Toast.LENGTH_LONG).show()
                             }
                         }
                     }
                 ) {
-                    Text("Restore Now")
+                    Text(if (isRestoreActive) "Restoring..." else "Restore Now")
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showRestoreDialog = false }) {
+                TextButton(
+                    enabled = !isStorageOperationActive,
+                    modifier = Modifier.testTag("restore_cancel_button"),
+                    onClick = { showRestoreDialog = false }
+                ) {
                     Text("Cancel")
                 }
             }
@@ -484,7 +556,8 @@ fun SettingsActionRow(
     subtitle: String,
     actionLabel: String,
     onClick: () -> Unit,
-    testTag: String = ""
+    testTag: String = "",
+    enabled: Boolean = true
 ) {
     Row(
         modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
@@ -497,6 +570,7 @@ fun SettingsActionRow(
         }
         Button(
             onClick = onClick,
+            enabled = enabled,
             modifier = Modifier.testTag(testTag),
             shape = RoundedCornerShape(12.dp)
         ) {

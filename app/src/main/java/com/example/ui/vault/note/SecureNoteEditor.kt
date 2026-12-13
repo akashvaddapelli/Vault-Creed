@@ -1,5 +1,6 @@
 package com.example.ui.vault.note
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -36,8 +37,10 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.SecureFlagPolicy
 import com.example.data.vault.note.model.NoteContentPayload
 import com.example.data.vault.note.model.NoteVersion
+import com.example.security.EnforceSecureWindowFlag
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.*
@@ -61,6 +64,8 @@ fun SecureNoteEditor(
     isFavoriteInitial: Boolean = false,
     isPinnedInitial: Boolean = false
 ) {
+    EnforceSecureWindowFlag("SecureNoteEditor")
+
     var title by remember { mutableStateOf(noteTitle) }
     var contentText by remember { mutableStateOf(TextFieldValue(contentPayload?.markdownContent ?: "")) }
     var colorAccent by remember { mutableStateOf(contentPayload?.colorAccent ?: "#3B82F6") }
@@ -81,6 +86,20 @@ fun SecureNoteEditor(
     val undoStack = remember { mutableStateListOf<String>() }
     val redoStack = remember { mutableStateListOf<String>() }
     var programmaticallyChanging by remember { mutableStateOf(false) }
+
+    BackHandler {
+        onBack()
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            title = ""
+            contentText = TextFieldValue("")
+            reminderPlaceholder = ""
+            undoStack.clear()
+            redoStack.clear()
+        }
+    }
 
     // Autosave timer
     var hasUnsavedChanges by remember { mutableStateOf(false) }
@@ -425,7 +444,8 @@ fun SecureNoteEditor(
 
                 if (showHistorySheet) {
                     ModalBottomSheet(
-                        onDismissRequest = { showHistorySheet = false }
+                        onDismissRequest = { showHistorySheet = false },
+                        properties = ModalBottomSheetProperties(securePolicy = SecureFlagPolicy.SecureOn)
                     ) {
                         VersionHistorySheet(
                             versions = contentPayload?.versions ?: emptyList(),

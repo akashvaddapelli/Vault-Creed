@@ -3,7 +3,6 @@ package com.example.ui.vault.image
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.core.content.FileProvider
 import androidx.lifecycle.ViewModel
@@ -33,6 +32,7 @@ import com.example.data.storage.impl.StorageServiceImpl
 import com.example.data.storage.impl.ThumbnailServiceImpl
 import com.example.data.storage.impl.TrashServiceImpl
 import com.example.data.storage.model.AuditEventType
+import com.example.data.storage.model.IntegrityVerificationState
 import com.example.data.storage.model.AuditLogSeverity
 import com.example.data.storage.model.ExportDestination
 import com.example.data.storage.model.ExportDestinationMode
@@ -41,11 +41,23 @@ import com.example.data.vault.image.ImageImportService
 import com.example.data.vault.image.ImageImportServiceImpl
 import com.example.data.vault.image.model.BatchImageImportProgress
 import com.example.data.vault.image.model.ImportSummary
+import com.example.security.SessionManager
+import com.example.ui.vault.BoundedImageDecoder
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -124,7 +136,12 @@ class ImageGalleryViewModel(
     private val exportService: ExportService,
     private val auditLogService: AuditLogService,
     private val thumbnailService: ThumbnailService,
-    private val integrityService: IntegrityService
+    private val integrityService: IntegrityService,
+    private val sessionManager: SessionManager? = null,
+    private val cacheCleanupDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val imageDecoder: (ByteArray, Int) -> BoundedImageDecoder.DecodeResult = { bytes, maxDim ->
+        BoundedImageDecoder.decodeByteArrayBounded(bytes, maxDim)
+    }
 ) : ViewModel() {
 
     private val _rawActiveItems = MutableStateFlow<List<VaultItemPayload.Image>>(emptyList())
@@ -172,10 +189,25 @@ class ImageGalleryViewModel(
     private val _thumbnailBitmaps = MutableStateFlow<Map<String, Bitmap>>(emptyMap())
     val thumbnailBitmaps: StateFlow<Map<String, Bitmap>> = _thumbnailBitmaps.asStateFlow()
 
-    private val _integrityCheckState = MutableStateFlow<Pair<String, Boolean?>?>(null)
-    val integrityCheckState: StateFlow<Pair<String, Boolean?>?> = _integrityCheckState.asStateFlow()
+    private val _integrityCheckState = MutableStateFlow<Pair<String, IntegrityVerificationState?>?>(null)
+    val integrityCheckState: StateFlow<Pair<String, IntegrityVerificationState?>?> = _integrityCheckState.asStateFlow()
+
+    private var viewerLoadJob: Job? = null
+    @Volatile
+    private var activeViewerGeneration: Long = 0L
 
     init {
+        sessionManager?.let { sm ->
+            combine(sm.isApplicationSessionActive, sm.isVaultSessionActive) { appActive, vaultActive ->
+                appActive && vaultActive
+            }
+                .onEach { active ->
+                    if (!active) {
+                        purgeSessionMemory()
+                    }
+                }
+                .launchIn(viewModelScope)
+        }
         observeVaultData()
     }
 
@@ -579,19 +611,35 @@ class ImageGalleryViewModel(
         viewModelScope.launch {
             _integrityCheckState.value = Pair(itemId, null)
             withContext(Dispatchers.IO) {
-                val result = integrityService.detectCorruption(itemId)
-                val isCorrupted = result.getOrDefault(false)
-                _integrityCheckState.value = Pair(itemId, isCorrupted)
+                val state = integrityService.verifyIntegrity(itemId)
+                _integrityCheckState.value = Pair(itemId, state)
             }
         }
     }
 
     fun openImageViewer(item: VaultItemPayload.Image) {
-        viewModelScope.launch {
-            _activeViewerItem.value = item
-            _viewerLoading.value = true
-            _viewerError.value = null
+        if (sessionManager != null && (!sessionManager.isApplicationSessionActive.value || !sessionManager.isVaultSessionActive.value)) {
+            purgeSessionMemory()
+            _viewerError.value = "Vault session is locked or inactive."
+            return
+        }
 
+        viewerLoadJob?.cancel()
+        val requestGeneration = ++activeViewerGeneration
+        val expectedVaultSessionId = sessionManager?.getVaultSessionId()
+
+        _viewerDecryptedBitmap.value?.let { bitmap ->
+            if (!bitmap.isRecycled) {
+                bitmap.recycle()
+            }
+        }
+        _viewerDecryptedBitmap.value = null
+        _integrityCheckState.value = null
+        _activeViewerItem.value = item
+        _viewerLoading.value = true
+        _viewerError.value = null
+
+        viewerLoadJob = viewModelScope.launch {
             auditLogService.logEvent(
                 eventType = AuditEventType.VIEW_SESSION_STARTED,
                 description = "Started viewing session for image asset ID: ${item.metadata.id}",
@@ -604,13 +652,30 @@ class ImageGalleryViewModel(
             )
 
             withContext(Dispatchers.IO) {
+                var rawBytes: ByteArray? = null
+                var decodedBitmap: Bitmap? = null
                 try {
+                    ensureActive()
+                    if (!isViewerRequestStillValid(requestGeneration, expectedVaultSessionId, item.metadata.id)) {
+                        clearStaleViewerIfSameGeneration(requestGeneration)
+                        return@withContext
+                    }
+
                     val payloadResult = storageRepository.getItemRawBytes(item.metadata.id)
-                    val rawBytes = payloadResult.getOrNull()
+                    rawBytes = payloadResult.getOrNull()
+
+                    if (!isActive || !isViewerRequestStillValid(requestGeneration, expectedVaultSessionId, item.metadata.id)) {
+                        rawBytes?.fill(0)
+                        rawBytes = null
+                        clearStaleViewerIfSameGeneration(requestGeneration)
+                        return@withContext
+                    }
 
                     if (rawBytes == null) {
-                        _viewerError.value = "Failed to decrypt image payload."
-                        _viewerLoading.value = false
+                        if (isViewerRequestStillValid(requestGeneration, expectedVaultSessionId, item.metadata.id)) {
+                            _viewerError.value = "Failed to decrypt image payload."
+                            _viewerLoading.value = false
+                        }
                         auditLogService.logEvent(
                             eventType = AuditEventType.CORRUPTED_IMAGE_DETECTED,
                             description = "Payload missing or corrupted for item ID: ${item.metadata.id}",
@@ -619,20 +684,41 @@ class ImageGalleryViewModel(
                         return@withContext
                     }
 
-                    val bitmap = BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size)
-
-                    // Zero out raw byte array immediately after decoding
+                    val decodeResult = imageDecoder(rawBytes, BoundedImageDecoder.DEFAULT_MAX_DIMENSION_PX)
                     rawBytes.fill(0)
+                    rawBytes = null
 
-                    if (bitmap == null) {
-                        _viewerError.value = "Image file is malformed or unreadable."
-                        _viewerLoading.value = false
-                        auditLogService.logEvent(
-                            eventType = AuditEventType.CORRUPTED_IMAGE_DETECTED,
-                            description = "Bitmap decoding failed for item ID: ${item.metadata.id}",
-                            severity = AuditLogSeverity.ERROR
-                        )
+                    if (!isActive || !isViewerRequestStillValid(requestGeneration, expectedVaultSessionId, item.metadata.id)) {
+                        if (decodeResult is BoundedImageDecoder.DecodeResult.Success && !decodeResult.bitmap.isRecycled) {
+                            decodeResult.bitmap.recycle()
+                        }
+                        clearStaleViewerIfSameGeneration(requestGeneration)
                         return@withContext
+                    }
+
+                    when (decodeResult) {
+                        is BoundedImageDecoder.DecodeResult.Success -> {
+                            decodedBitmap = decodeResult.bitmap
+                        }
+                        is BoundedImageDecoder.DecodeResult.OutOfMemory -> {
+                            if (isViewerRequestStillValid(requestGeneration, expectedVaultSessionId, item.metadata.id)) {
+                                _viewerError.value = decodeResult.message
+                                _viewerLoading.value = false
+                            }
+                            return@withContext
+                        }
+                        is BoundedImageDecoder.DecodeResult.InvalidOrCorrupt -> {
+                            if (isViewerRequestStillValid(requestGeneration, expectedVaultSessionId, item.metadata.id)) {
+                                _viewerError.value = decodeResult.message
+                                _viewerLoading.value = false
+                            }
+                            auditLogService.logEvent(
+                                eventType = AuditEventType.CORRUPTED_IMAGE_DETECTED,
+                                description = "Bitmap decoding failed for item ID: ${item.metadata.id}",
+                                severity = AuditLogSeverity.ERROR
+                            )
+                            return@withContext
+                        }
                     }
 
                     // Update lastViewedAt timestamp
@@ -640,20 +726,71 @@ class ImageGalleryViewModel(
                         it.copy(lastViewedAt = System.currentTimeMillis())
                     }
 
-                    _viewerDecryptedBitmap.value = bitmap
+                    if (!isActive || !isViewerRequestStillValid(requestGeneration, expectedVaultSessionId, item.metadata.id)) {
+                        decodedBitmap?.let { if (!it.isRecycled) it.recycle() }
+                        decodedBitmap = null
+                        clearStaleViewerIfSameGeneration(requestGeneration)
+                        return@withContext
+                    }
+
+                    _viewerDecryptedBitmap.value = decodedBitmap
+                    decodedBitmap = null
                     _viewerLoading.value = false
+                } catch (e: CancellationException) {
+                    rawBytes?.fill(0)
+                    rawBytes = null
+                    decodedBitmap?.let { if (!it.isRecycled) it.recycle() }
+                    decodedBitmap = null
+                    throw e
+                } catch (e: OutOfMemoryError) {
+                    rawBytes?.fill(0)
+                    rawBytes = null
+                    decodedBitmap?.let { if (!it.isRecycled) it.recycle() }
+                    decodedBitmap = null
+                    if (isViewerRequestStillValid(requestGeneration, expectedVaultSessionId, item.metadata.id)) {
+                        _viewerError.value = "Image is too large to display safely in memory."
+                        _viewerLoading.value = false
+                    }
                 } catch (e: Exception) {
-                    _viewerError.value = "Error opening image: ${e.message}"
-                    _viewerLoading.value = false
+                    rawBytes?.fill(0)
+                    rawBytes = null
+                    decodedBitmap?.let { if (!it.isRecycled) it.recycle() }
+                    decodedBitmap = null
+                    if (isViewerRequestStillValid(requestGeneration, expectedVaultSessionId, item.metadata.id)) {
+                        _viewerError.value = "Error opening image: ${e.message}"
+                        _viewerLoading.value = false
+                    }
+                } finally {
+                    rawBytes?.fill(0)
                 }
             }
         }
     }
 
+    private fun isViewerRequestStillValid(
+        requestGeneration: Long,
+        expectedVaultSessionId: String?,
+        itemId: String
+    ): Boolean {
+        if (activeViewerGeneration != requestGeneration) return false
+        if (_activeViewerItem.value?.metadata?.id != itemId) return false
+        val sm = sessionManager ?: return true
+        return sm.isApplicationSessionActive.value &&
+            sm.isVaultSessionActive.value &&
+            sm.getVaultSessionId() == expectedVaultSessionId
+    }
+
+    private fun clearStaleViewerIfSameGeneration(requestGeneration: Long) {
+        if (activeViewerGeneration == requestGeneration) {
+            purgeSessionMemory()
+        }
+    }
+
     fun closeImageViewer() {
-        viewModelScope.launch {
-            val item = _activeViewerItem.value
-            if (item != null) {
+        val item = _activeViewerItem.value
+        purgeSessionMemory()
+        if (item != null) {
+            viewModelScope.launch {
                 auditLogService.logEvent(
                     eventType = AuditEventType.IMAGE_CLOSED,
                     description = "Closed view session for image ${item.metadata.displayName}",
@@ -665,7 +802,6 @@ class ImageGalleryViewModel(
                     severity = AuditLogSeverity.INFO
                 )
             }
-            purgeSessionMemory()
         }
     }
 
@@ -690,6 +826,9 @@ class ImageGalleryViewModel(
     }
 
     fun purgeSessionMemory() {
+        activeViewerGeneration++
+        viewerLoadJob?.cancel()
+        viewerLoadJob = null
         _viewerDecryptedBitmap.value?.let { bitmap ->
             if (!bitmap.isRecycled) {
                 bitmap.recycle()
@@ -711,8 +850,14 @@ class ImageGalleryViewModel(
             }
         }
         _thumbnailBitmaps.value = emptyMap()
-        viewModelScope.launch {
-            exportService.clearExportedCache()
+        val cleanupScope = CoroutineScope(SupervisorJob() + cacheCleanupDispatcher)
+        cleanupScope.launch {
+            try {
+                exportService.clearExportedCache()
+            } catch (_: Exception) {
+            } finally {
+                cleanupScope.cancel()
+            }
         }
     }
 
@@ -760,7 +905,8 @@ class ImageGalleryViewModel(
                 exportService = exportService,
                 auditLogService = auditLogService,
                 thumbnailService = thumbnailService,
-                integrityService = integrityService
+                integrityService = integrityService,
+                sessionManager = SessionManager.getInstance(context.applicationContext)
             ) as T
         }
     }

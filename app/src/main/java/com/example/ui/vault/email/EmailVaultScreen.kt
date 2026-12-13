@@ -35,6 +35,7 @@ fun EmailVaultScreen(
 
     val selectedEmailId by viewModel.selectedEmailId.collectAsState()
     val activeEmailContent by viewModel.activeEmailContent.collectAsState()
+    val activeAttachmentState by viewModel.activeAttachmentState.collectAsState()
 
     var showStatsDialog by remember { mutableStateOf(false) }
     var emailToDelete by remember { mutableStateOf<BaseVaultItem?>(null) }
@@ -349,6 +350,14 @@ fun EmailVaultScreen(
                 emailToDelete = null
                 showDeleteDialog = false
             }
+        )
+    }
+
+    // Secure In-Memory Attachment Viewer Modal
+    activeAttachmentState?.let { viewerState ->
+        SecureEmailAttachmentViewer(
+            state = viewerState,
+            onDismiss = { viewModel.dismissAttachmentViewer() }
         )
     }
 }

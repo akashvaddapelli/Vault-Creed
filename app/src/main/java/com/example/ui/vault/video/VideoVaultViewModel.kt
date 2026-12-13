@@ -19,6 +19,7 @@ import com.example.data.storage.model.AuditEventType
 import com.example.data.storage.model.AuditLogSeverity
 import com.example.data.vault.video.VideoImportResult
 import com.example.data.vault.video.VideoImportService
+import com.example.security.SessionManager
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import java.util.UUID
@@ -83,7 +84,8 @@ class VideoVaultViewModel(
     val videoImportService: VideoImportService,
     val trashService: TrashService? = null,
     val exportService: ExportService? = null,
-    val auditLogService: AuditLogService? = null
+    val auditLogService: AuditLogService? = null,
+    val sessionManager: SessionManager? = null
 ) : ViewModel() {
 
     private val _tabMode = MutableStateFlow(VideoTabMode.ACTIVE_VAULT)
@@ -116,6 +118,8 @@ class VideoVaultViewModel(
 
     private val _activePlayingItem = MutableStateFlow<VaultItemPayload.Video?>(null)
     val activePlayingItem: StateFlow<VaultItemPayload.Video?> = _activePlayingItem.asStateFlow()
+
+    private var activePlayerCleanup: (() -> Unit)? = null
 
     private val _importProgress = MutableStateFlow<VideoImportProgress?>(null)
     val importProgress: StateFlow<VideoImportProgress?> = _importProgress.asStateFlow()
@@ -261,6 +265,19 @@ class VideoVaultViewModel(
         }.stateIn(viewModelScope, SharingStarted.Eagerly, VideoVaultStatistics())
 
     init {
+        if (sessionManager != null) {
+            combine(
+                sessionManager.isApplicationSessionActive,
+                sessionManager.isVaultSessionActive
+            ) { appActive, vaultActive -> appActive && vaultActive }
+                .distinctUntilChanged()
+                .onEach { active ->
+                    if (!active) {
+                        closeVideoPlayer()
+                    }
+                }
+                .launchIn(viewModelScope)
+        }
         refreshVideos()
     }
 
@@ -566,12 +583,28 @@ class VideoVaultViewModel(
         }
     }
 
+    fun registerActivePlayerCleanup(cleanup: (() -> Unit)?) {
+        activePlayerCleanup = cleanup
+    }
+
     fun openVideoPlayer(payload: VaultItemPayload.Video) {
+        if (sessionManager != null && (!sessionManager.isApplicationSessionActive.value || !sessionManager.isVaultSessionActive.value)) {
+            closeVideoPlayer()
+            return
+        }
         _activePlayingItem.value = payload
     }
 
     fun closeVideoPlayer() {
         _activePlayingItem.value = null
+        val cleanup = activePlayerCleanup
+        activePlayerCleanup = null
+        cleanup?.invoke()
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        closeVideoPlayer()
     }
 
     fun exportVideo(context: Context, payload: VaultItemPayload.Video) {
@@ -637,7 +670,8 @@ class VideoVaultViewModel(
                 videoImportService = videoImportService,
                 trashService = trashService,
                 exportService = exportService,
-                auditLogService = auditLogService
+                auditLogService = auditLogService,
+                sessionManager = SessionManager.getInstance(context.applicationContext)
             ) as T
         }
     }

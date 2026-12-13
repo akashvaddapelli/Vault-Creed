@@ -95,14 +95,14 @@ class VideoImportServiceImpl(
                 return@withContext VideoImportResult.Error("Corrupted or invalid video file header in $fileName")
             }
 
-            // 3. Extract safe video metadata via MediaMetadataRetriever
-            val extractedMeta = extractSafeMetadata(context, uri, fileName, mimeType, fileSize)
-
-            // 4. Read full raw bytes for checksum & encryption
+            // 3. Read full raw bytes for checksum & encryption
             val rawBytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
                 ?: return@withContext VideoImportResult.Error("Failed to read video stream from $uri")
 
             val checksum = integrityService.calculateChecksum(rawBytes, "SHA-256")
+
+            // 4. Extract safe video metadata via MediaMetadataRetriever
+            val extractedMeta = extractSafeMetadata(context, uri, fileName, mimeType, fileSize, checksum)
 
             // 5. Duplicate Detection
             val existingPayloads = if (metadataService is MetadataServiceImpl) {
@@ -192,6 +192,12 @@ class VideoImportServiceImpl(
                     storageService.deletePayload(itemId)
                     return@withContext VideoImportResult.Error("Failed to save video metadata for $fileName")
                 }
+            } else {
+                val saveResult = metadataService.saveMetadata(baseMetadata)
+                if (saveResult.isFailure) {
+                    storageService.deletePayload(itemId)
+                    return@withContext VideoImportResult.Error("Failed to save video metadata for $fileName")
+                }
             }
 
             // 11. Record Audit Log
@@ -243,7 +249,8 @@ class VideoImportServiceImpl(
         uri: Uri,
         fileName: String,
         mimeType: String,
-        fileSize: Long
+        fileSize: Long,
+        checksum: String = ""
     ): ExtractedVideoMetadata {
         var retriever: MediaMetadataRetriever? = null
         var duration = 0L
@@ -290,7 +297,7 @@ class VideoImportServiceImpl(
             sizeBytes = fileSize,
             creationTimeMs = System.currentTimeMillis(),
             rotationDegrees = rotation,
-            checksum = ""
+            checksum = checksum
         )
     }
 

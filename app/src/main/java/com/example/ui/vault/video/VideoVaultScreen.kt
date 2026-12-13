@@ -1,6 +1,7 @@
 package com.example.ui.vault.video
 
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.*
@@ -67,6 +68,15 @@ fun VideoVaultScreen(
 
     var isSearchActive by remember { mutableStateOf(false) }
     var isSortMenuExpanded by remember { mutableStateOf(false) }
+
+    BackHandler(enabled = (isSelectionMode || isSearchActive) && activePlayingItem == null) {
+        if (isSelectionMode) {
+            viewModel.clearSelection()
+        } else if (isSearchActive) {
+            viewModel.setSearchQuery("")
+            isSearchActive = false
+        }
+    }
 
     // Dialog State
     var collectionDialogTarget by remember { mutableStateOf<VaultItemPayload.Video?>(null) }
@@ -579,7 +589,8 @@ fun VideoVaultScreen(
             encryptionService = viewModel.encryptionService,
             auditLogService = viewModel.auditLogService,
             onClose = { viewModel.closeVideoPlayer() },
-            onExportRequested = { viewModel.exportVideo(context, payload) }
+            onExportRequested = { viewModel.exportVideo(context, payload) },
+            onRegisterPlayerCleanup = { cleanup -> viewModel.registerActivePlayerCleanup(cleanup) }
         )
     }
 }

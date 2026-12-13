@@ -68,9 +68,18 @@ class MetadataServiceImpl(
     override suspend fun updateMetadata(itemId: String, transform: (BaseVaultItem) -> BaseVaultItem): Result<Unit> {
         return try {
             val existing = vaultDao.getItemById(itemId) ?: return Result.failure(Exception("Item $itemId not found"))
-            val domain = VaultEntityMapper.toDomain(existing)
-            val updated = transform(domain)
-            val entity = VaultEntityMapper.toEntity(updated)
+            val existingPayload = VaultEntityMapper.toPayloadDomain(existing)
+            val updatedMetadata = transform(existingPayload.metadata)
+            val updatedPayload = when (existingPayload) {
+                is VaultItemPayload.Image -> existingPayload.copy(metadata = updatedMetadata)
+                is VaultItemPayload.Video -> existingPayload.copy(metadata = updatedMetadata)
+                is VaultItemPayload.Document -> existingPayload.copy(metadata = updatedMetadata)
+                is VaultItemPayload.Password -> existingPayload.copy(metadata = updatedMetadata)
+                is VaultItemPayload.Note -> existingPayload.copy(metadata = updatedMetadata)
+                is VaultItemPayload.Email -> existingPayload.copy(metadata = updatedMetadata)
+                is VaultItemPayload.Generic -> existingPayload.copy(metadata = updatedMetadata)
+            }
+            val entity = VaultEntityMapper.toEntity(updatedPayload.metadata, updatedPayload)
             vaultDao.insertOrUpdateItem(entity)
             Result.success(Unit)
         } catch (e: Exception) {

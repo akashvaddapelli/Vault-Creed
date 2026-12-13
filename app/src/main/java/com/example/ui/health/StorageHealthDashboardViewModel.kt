@@ -143,12 +143,13 @@ class StorageHealthDashboardViewModel(
     class Factory(private val context: Context) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            val db = VaultDatabase.getInstance(context.applicationContext)
-            val healthService = StorageHealthServiceImpl(context.applicationContext, db.vaultDao())
-            val statisticsService = StorageStatisticsServiceImpl(db.vaultDao())
+            val appContext = context.applicationContext
+            val liveVaultDao = VaultDatabase.liveVaultDao(appContext)
+            val healthService = StorageHealthServiceImpl(appContext, liveVaultDao)
+            val statisticsService = StorageStatisticsServiceImpl(liveVaultDao)
 
             return StorageHealthDashboardViewModel(
-                context = context.applicationContext,
+                context = appContext,
                 storageHealthService = healthService,
                 storageStatisticsService = statisticsService
             ) as T

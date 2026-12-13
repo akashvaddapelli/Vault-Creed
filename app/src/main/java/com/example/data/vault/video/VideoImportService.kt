@@ -20,7 +20,7 @@ data class ExtractedVideoMetadata(
     val sizeBytes: Long,
     val creationTimeMs: Long,
     val rotationDegrees: Int,
-    val checksum: String
+    val checksum: String = ""
 )
 
 /**

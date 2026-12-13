@@ -22,11 +22,16 @@ import com.example.data.storage.model.AuditEventType
 import com.example.data.storage.model.AuditLogSeverity
 import com.example.data.vault.note.model.NoteContentPayload
 import com.example.security.SessionManager
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 enum class GlobalSortOption(val displayName: String) {
     NEWEST("Newest First"),
@@ -53,13 +58,25 @@ data class SearchFilters(
     val isRecentlyImportedOnly: Boolean = false
 )
 
+sealed class SearchNavigationDecision {
+    data class Authorized(val item: BaseVaultItem) : SearchNavigationDecision()
+    data object RequiresVaultPin : SearchNavigationDecision()
+    data object RequiresAppAuth : SearchNavigationDecision()
+}
+
+@OptIn(ExperimentalCoroutinesApi::class)
 class UniversalSearchViewModel(
     private val storageRepository: StorageRepository,
     private val metadataService: MetadataService,
     private val securityPreferences: SecurityPreferences,
     private val sessionManager: SessionManager,
-    private val auditLogService: AuditLogService? = null
+    private val auditLogService: AuditLogService? = null,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val timeMillisProvider: () -> Long = { System.currentTimeMillis() }
 ) : ViewModel() {
+
+    private val _isSearchAuthorized = MutableStateFlow(false)
+    val isSearchAuthorized: StateFlow<Boolean> = _isSearchAuthorized.asStateFlow()
 
     private val _searchQuery = MutableStateFlow("")
     val searchQuery = _searchQuery.asStateFlow()
@@ -79,12 +96,11 @@ class UniversalSearchViewModel(
     private val _isLoading = MutableStateFlow(false)
     val isLoading = _isLoading.asStateFlow()
 
-    // Cache of decrypted notes content for the active session to speed up content search
-    private val notesContentCache = mutableMapOf<String, String>()
+    private val _searchResults = MutableStateFlow<Map<VaultCategoryType, List<BaseVaultItem>>>(emptyMap())
+    val searchResults: StateFlow<Map<VaultCategoryType, List<BaseVaultItem>>> = _searchResults.asStateFlow()
 
-    init {
-        loadRecentSearches()
-    }
+    // Cache of decrypted notes content for the active session to speed up content search
+    private val notesContentCache = ConcurrentHashMap<String, String>()
 
     // All active items across all categories
     private val allActiveItems: Flow<List<BaseVaultItem>> = combine(
@@ -98,81 +114,355 @@ class UniversalSearchViewModel(
         arrays.flatMap { it.toList() }
     }
 
-    val searchResults: StateFlow<Map<VaultCategoryType, List<BaseVaultItem>>> = combine(
-        allActiveItems,
-        _searchQuery,
-        _filters,
-        _sortOption,
-        _enableContentSearchForNotes
-    ) { items, query, filters, sort, contentSearchNotes ->
-        _isLoading.value = true
-        val resultList = mutableListOf<BaseVaultItem>()
+    private val _isBackgrounded = MutableStateFlow(false)
+    private val sessionTimerLock = Any()
+    private var expirationJob: Job? = null
+    @Volatile
+    private var activeSearchVaultSessionId: String? = null
 
-        for (item in items) {
-            // 1. Basic Metadata Query Filtering
-            val matchesQuery = if (query.isBlank()) {
-                true
+    private val authSessionPairFlow: Flow<Boolean> = combine(
+        sessionManager.isApplicationSessionActive,
+        sessionManager.isVaultSessionActive
+    ) { appActive, vaultActive ->
+        appActive && vaultActive
+    }.distinctUntilChanged()
+
+    private val activeSearchGateFlow: Flow<Boolean> = combine(
+        authSessionPairFlow,
+        _isBackgrounded
+    ) { isSessionPairActive, isBackgrounded ->
+        isSessionPairActive && !isBackgrounded
+    }.distinctUntilChanged()
+
+    private val authorizedItemsFlow: Flow<List<BaseVaultItem>> =
+        activeSearchGateFlow.flatMapLatest { canObserve ->
+            if (!canObserve || !isAuthorizedForProtectedSearch()) {
+                flowOf(emptyList())
             } else {
-                val matchesMeta = item.matchesMetadataQuery(query)
+                allActiveItems.catch { emit(emptyList()) }
+            }
+        }
 
-                if (!matchesMeta && contentSearchNotes && item.category == VaultCategoryType.NOTES && sessionManager.isVaultSessionActive.value) {
-                    // Ephemerally search decrypted notes content
-                    val content = getOrDecryptNoteContent(item.id)
-                    content.contains(query, ignoreCase = true)
+    init {
+        viewModelScope.launch {
+            activeSearchGateFlow.collect { canSearch ->
+                if (canSearch && isAuthorizedForProtectedSearch()) {
+                    activeSearchVaultSessionId = sessionManager.getVaultSessionId()
+                    _isSearchAuthorized.value = true
+                    loadRecentSearches()
+                    scheduleVaultExpirationCheck()
                 } else {
-                    matchesMeta
+                    clearSearchSessionState()
                 }
             }
-
-            if (!matchesQuery) continue
-
-            // 2. Advanced Filtering
-            if (filters.selectedCategory != null && item.category != filters.selectedCategory) continue
-            if (filters.isFavoriteOnly && !item.isFavorite) continue
-            if (filters.isPinnedOnly && !item.isPinned) continue
-            if (filters.selectedTag != null && !item.tags.any { it.name == filters.selectedTag }) continue
-            if (filters.selectedSecurityVersion != null && item.securityProfileVersion != filters.selectedSecurityVersion) continue
-            if (filters.minSizeBytes != null && item.sizeBytes < filters.minSizeBytes) continue
-            if (filters.maxSizeBytes != null && item.sizeBytes > filters.maxSizeBytes) continue
-            if (filters.createdAfterTimestamp != null && item.createdAt < filters.createdAfterTimestamp) continue
-            if (filters.modifiedAfterTimestamp != null && item.modifiedAt < filters.modifiedAfterTimestamp) continue
-            
-            // Recently Viewed: viewed within last 24 hours or lastOpenedAt is present
-            if (filters.isRecentlyViewedOnly && (item.lastOpenedAt == null || item.lastOpenedAt == 0L)) continue
-            // Recently Imported: created within last 3 days
-            val threeDaysAgo = System.currentTimeMillis() - (3 * 24 * 60 * 60 * 1000L)
-            if (filters.isRecentlyImportedOnly && item.createdAt < threeDaysAgo) continue
-
-            resultList.add(item)
         }
 
-        // 3. Global Sorting
-        val sortedList = when (sort) {
-            GlobalSortOption.NEWEST -> resultList.sortedByDescending { it.modifiedAt }
-            GlobalSortOption.OLDEST -> resultList.sortedBy { it.modifiedAt }
-            GlobalSortOption.ALPHABETICAL -> resultList.sortedBy { it.title.lowercase(Locale.ROOT) }
-            GlobalSortOption.RECENTLY_VIEWED -> resultList.sortedByDescending { it.lastOpenedAt ?: 0L }
-            GlobalSortOption.FAVORITES_FIRST -> resultList.sortedWith(compareByDescending<BaseVaultItem> { it.isFavorite }.thenByDescending { it.modifiedAt })
-            GlobalSortOption.LARGEST -> resultList.sortedByDescending { it.sizeBytes }
-            GlobalSortOption.SMALLEST -> resultList.sortedBy { it.sizeBytes }
-            GlobalSortOption.CATEGORY -> resultList.sortedBy { it.category.name }
-        }
+        viewModelScope.launch {
+            combine(
+                authorizedItemsFlow,
+                _searchQuery,
+                _filters,
+                _sortOption,
+                _enableContentSearchForNotes
+            ) { items, query, filters, sort, contentSearchNotes ->
+                val evalVaultSessionId = sessionManager.getVaultSessionId()
+                if (
+                    _isBackgrounded.value ||
+                    !isAuthorizedForProtectedSearch() ||
+                    evalVaultSessionId != activeSearchVaultSessionId
+                ) {
+                    return@combine emptyMap()
+                }
 
-        _isLoading.value = false
-        
-        // Log search activity if query is non-empty and has changed
-        if (query.isNotBlank()) {
-            auditLogService?.logEvent(
-                eventType = AuditEventType.SEARCH_PERFORMED,
-                description = "Universal Search for: \"$query\" returned ${sortedList.size} results",
-                severity = AuditLogSeverity.INFO
+                _isLoading.value = true
+                try {
+                    val resultList = mutableListOf<BaseVaultItem>()
+
+                    for (item in items) {
+                        if (_isBackgrounded.value || !isAuthorizedForProtectedSearch()) {
+                            return@combine emptyMap()
+                        }
+
+                        // 1. Basic Metadata Query Filtering
+                        val matchesQuery = if (query.isBlank()) {
+                            true
+                        } else {
+                            val matchesMeta = item.matchesMetadataQuery(query)
+
+                            if (!matchesMeta && contentSearchNotes && item.category == VaultCategoryType.NOTES) {
+                                // Ephemerally search decrypted notes content
+                                val content = getOrDecryptNoteContent(item.id)
+                                content.contains(query, ignoreCase = true)
+                            } else {
+                                matchesMeta
+                            }
+                        }
+
+                        if (!matchesQuery) continue
+
+                        // 2. Advanced Filtering
+                        if (filters.selectedCategory != null && item.category != filters.selectedCategory) continue
+                        if (filters.isFavoriteOnly && !item.isFavorite) continue
+                        if (filters.isPinnedOnly && !item.isPinned) continue
+                        if (filters.selectedTag != null && !item.tags.any { it.name == filters.selectedTag }) continue
+                        if (filters.selectedSecurityVersion != null && item.securityProfileVersion != filters.selectedSecurityVersion) continue
+                        if (filters.minSizeBytes != null && item.sizeBytes < filters.minSizeBytes) continue
+                        if (filters.maxSizeBytes != null && item.sizeBytes > filters.maxSizeBytes) continue
+                        if (filters.createdAfterTimestamp != null && item.createdAt < filters.createdAfterTimestamp) continue
+                        if (filters.modifiedAfterTimestamp != null && item.modifiedAt < filters.modifiedAfterTimestamp) continue
+
+                        // Recently Viewed: viewed within last 24 hours or lastOpenedAt is present
+                        if (filters.isRecentlyViewedOnly && (item.lastOpenedAt == null || item.lastOpenedAt == 0L)) continue
+                        // Recently Imported: created within last 3 days
+                        val threeDaysAgo = timeMillisProvider() - (3 * 24 * 60 * 60 * 1000L)
+                        if (filters.isRecentlyImportedOnly && item.createdAt < threeDaysAgo) continue
+
+                        resultList.add(item)
+                    }
+
+                    // 3. Global Sorting
+                    val sortedList = when (sort) {
+                        GlobalSortOption.NEWEST -> resultList.sortedByDescending { it.modifiedAt }
+                        GlobalSortOption.OLDEST -> resultList.sortedBy { it.modifiedAt }
+                        GlobalSortOption.ALPHABETICAL -> resultList.sortedBy { it.title.lowercase(Locale.ROOT) }
+                        GlobalSortOption.RECENTLY_VIEWED -> resultList.sortedByDescending { it.lastOpenedAt ?: 0L }
+                        GlobalSortOption.FAVORITES_FIRST -> resultList.sortedWith(compareByDescending<BaseVaultItem> { it.isFavorite }.thenByDescending { it.modifiedAt })
+                        GlobalSortOption.LARGEST -> resultList.sortedByDescending { it.sizeBytes }
+                        GlobalSortOption.SMALLEST -> resultList.sortedBy { it.sizeBytes }
+                        GlobalSortOption.CATEGORY -> resultList.sortedBy { it.category.name }
+                    }
+
+                    if (
+                        _isBackgrounded.value ||
+                        !isAuthorizedForProtectedSearch() ||
+                        sessionManager.getVaultSessionId() != activeSearchVaultSessionId
+                    ) {
+                        return@combine emptyMap()
+                    }
+
+                    // Log search activity if query is non-empty and authorized
+                    if (query.isNotBlank()) {
+                        auditLogService?.logEvent(
+                            eventType = AuditEventType.SEARCH_PERFORMED,
+                            description = "Universal Search for: \"$query\" returned ${sortedList.size} results",
+                            severity = AuditLogSeverity.INFO
+                        )
+                    }
+
+                    sortedList.groupBy { it.category }
+                } catch (_: Exception) {
+                    emptyMap()
+                } finally {
+                    _isLoading.value = false
+                }
+            }.catch {
+                clearSearchSessionState()
+                emit(emptyMap())
+            }.collect { grouped ->
+                if (
+                    !_isBackgrounded.value &&
+                    isAuthorizedForProtectedSearch() &&
+                    sessionManager.getVaultSessionId() == activeSearchVaultSessionId
+                ) {
+                    _searchResults.value = grouped
+                } else {
+                    clearSearchSessionState()
+                }
+            }
+        }
+    }
+
+    fun hasValidApplicationSession(): Boolean {
+        return sessionManager.hasValidApplicationSession()
+    }
+
+    fun isAuthorizedForProtectedSearch(): Boolean {
+        return try {
+            sessionManager.hasValidVaultSession(securityPreferences.sessionTimeoutSeconds)
+        } catch (_: Exception) {
+            runCatching { sessionManager.lockVaultSessionNow() }
+            false
+        }
+    }
+
+    fun checkSessionValidity(): Boolean {
+        return ensureAuthorizedOrLock(refreshActivity = false)
+    }
+
+    fun onAppBackgrounded() {
+        _isBackgrounded.value = true
+        clearSearchSessionState()
+    }
+
+    fun onAppForegrounded(): Boolean {
+        _isBackgrounded.value = false
+        val foregroundValid = try {
+            sessionManager.validateSessionOnForeground(
+                autoLockTimeoutSeconds = securityPreferences.autoLockTimeoutSeconds,
+                sessionTimeoutSeconds = securityPreferences.sessionTimeoutSeconds
             )
+        } catch (_: Exception) {
+            runCatching { sessionManager.lockApplicationSessionNow() }
+            false
+        }
+        if (!foregroundValid) {
+            clearSearchSessionState()
+            return false
+        }
+        return checkSessionValidity()
+    }
+
+    fun hasActiveExpirationTimer(): Boolean {
+        return synchronized(sessionTimerLock) {
+            expirationJob?.isActive == true
+        }
+    }
+
+    fun cancelScheduledExpiration() {
+        synchronized(sessionTimerLock) {
+            val jobToCancel = expirationJob
+            expirationJob = null
+            jobToCancel?.cancel()
+        }
+    }
+
+    private fun scheduleVaultExpirationCheck() {
+        val remainingMs = try {
+            if (_isBackgrounded.value) {
+                cancelScheduledExpiration()
+                return
+            }
+            sessionManager.remainingVaultSessionMillis(securityPreferences.sessionTimeoutSeconds)
+        } catch (_: Exception) {
+            runCatching { sessionManager.lockVaultSessionNow() }
+            clearSearchSessionState()
+            return
         }
 
-        sortedList.groupBy { it.category }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
+        if (remainingMs <= 0L) {
+            runCatching { sessionManager.lockVaultSessionNow() }
+            clearSearchSessionState()
+            return
+        }
+
+        synchronized(sessionTimerLock) {
+            expirationJob?.cancel()
+            expirationJob = viewModelScope.launch {
+                var pendingDelayMs = remainingMs
+                while (pendingDelayMs > 0L) {
+                    delay(pendingDelayMs)
+                    val nextRemainingMs = try {
+                        if (_isBackgrounded.value) return@launch
+                        val stillValid = sessionManager.hasValidVaultSession(
+                            securityPreferences.sessionTimeoutSeconds
+                        )
+                        if (!stillValid) {
+                            clearSearchSessionState()
+                            return@launch
+                        }
+                        sessionManager.remainingVaultSessionMillis(
+                            securityPreferences.sessionTimeoutSeconds
+                        )
+                    } catch (_: Exception) {
+                        runCatching { sessionManager.lockVaultSessionNow() }
+                        clearSearchSessionState()
+                        return@launch
+                    }
+
+                    if (nextRemainingMs <= 0L) {
+                        runCatching { sessionManager.lockVaultSessionNow() }
+                        clearSearchSessionState()
+                        return@launch
+                    } else if (nextRemainingMs < pendingDelayMs) {
+                        pendingDelayMs = nextRemainingMs
+                    } else {
+                        return@launch
+                    }
+                }
+            }
+        }
+    }
+
+    fun onSearchScreenDisposed() {
+        clearSearchSessionState()
+    }
+
+    fun clearSearchSessionState() {
+        cancelScheduledExpiration()
+        activeSearchVaultSessionId = null
+        _isSearchAuthorized.value = false
+        _isLoading.value = false
+        _searchResults.value = emptyMap()
+        _searchQuery.value = ""
+        _filters.value = SearchFilters()
+        _enableContentSearchForNotes.value = false
+        _recentSearches.value = emptyList()
+        notesContentCache.clear()
+    }
+
+    fun authorizeResultNavigation(item: BaseVaultItem): SearchNavigationDecision {
+        return try {
+            if (!sessionManager.hasValidApplicationSession()) {
+                clearSearchSessionState()
+                return SearchNavigationDecision.RequiresAppAuth
+            }
+            if (_isBackgrounded.value || !sessionManager.hasValidVaultSession(securityPreferences.sessionTimeoutSeconds)) {
+                clearSearchSessionState()
+                return SearchNavigationDecision.RequiresVaultPin
+            }
+            if (sessionManager.refreshVaultSessionActivity(securityPreferences.sessionTimeoutSeconds)) {
+                scheduleVaultExpirationCheck()
+            } else {
+                clearSearchSessionState()
+                return SearchNavigationDecision.RequiresVaultPin
+            }
+            addRecentSearch(_searchQuery.value)
+            SearchNavigationDecision.Authorized(item)
+        } catch (_: Exception) {
+            runCatching { sessionManager.lockApplicationSessionNow() }
+            clearSearchSessionState()
+            SearchNavigationDecision.RequiresAppAuth
+        }
+    }
+
+    private fun ensureAuthorizedOrLock(refreshActivity: Boolean): Boolean {
+        if (_isBackgrounded.value) {
+            clearSearchSessionState()
+            return false
+        }
+        val authorized = try {
+            if (refreshActivity) {
+                sessionManager.refreshVaultSessionActivity(securityPreferences.sessionTimeoutSeconds)
+            } else {
+                sessionManager.hasValidVaultSession(securityPreferences.sessionTimeoutSeconds)
+            }
+        } catch (_: Exception) {
+            runCatching { sessionManager.lockVaultSessionNow() }
+            false
+        }
+        if (!authorized) {
+            clearSearchSessionState()
+        } else {
+            val currentSessionId = sessionManager.getVaultSessionId()
+            val sessionChanged = activeSearchVaultSessionId != currentSessionId
+            activeSearchVaultSessionId = currentSessionId
+            val wasAuthorized = _isSearchAuthorized.value
+            _isSearchAuthorized.value = true
+            if (!wasAuthorized) {
+                loadRecentSearches()
+            }
+            if (refreshActivity || sessionChanged || !hasActiveExpirationTimer()) {
+                scheduleVaultExpirationCheck()
+            }
+        }
+        return authorized
+    }
 
     private suspend fun getOrDecryptNoteContent(noteId: String): String {
+        if (!isAuthorizedForProtectedSearch()) {
+            notesContentCache.clear()
+            return ""
+        }
         notesContentCache[noteId]?.let { return it }
         return try {
             val bytesResult = storageRepository.getItemRawBytes(noteId)
@@ -180,6 +470,10 @@ class UniversalSearchViewModel(
                 val bytes = bytesResult.getOrThrow()
                 val jsonStr = String(bytes, Charsets.UTF_8)
                 bytes.fill(0) // Secure clear
+                if (!isAuthorizedForProtectedSearch()) {
+                    notesContentCache.clear()
+                    return ""
+                }
                 val payload = NoteContentPayload.fromJsonString(jsonStr)
                 val text = payload.plainTextContent + " " + payload.markdownContent
                 notesContentCache[noteId] = text
@@ -193,18 +487,26 @@ class UniversalSearchViewModel(
     }
 
     fun setSearchQuery(query: String) {
+        if (!ensureAuthorizedOrLock(refreshActivity = true)) return
         _searchQuery.value = query
     }
 
     fun setFilters(filters: SearchFilters) {
+        if (!ensureAuthorizedOrLock(refreshActivity = true)) return
         _filters.value = filters
     }
 
     fun setSortOption(option: GlobalSortOption) {
+        if (!ensureAuthorizedOrLock(refreshActivity = true)) return
         _sortOption.value = option
     }
 
     fun setEnableContentSearchForNotes(enable: Boolean) {
+        if (!ensureAuthorizedOrLock(refreshActivity = true)) {
+            _enableContentSearchForNotes.value = false
+            notesContentCache.clear()
+            return
+        }
         _enableContentSearchForNotes.value = enable
         if (!enable) {
             notesContentCache.clear()
@@ -214,15 +516,17 @@ class UniversalSearchViewModel(
     // Recent Searches Management
     fun addRecentSearch(query: String) {
         if (query.isBlank()) return
+        if (!ensureAuthorizedOrLock(refreshActivity = true)) return
         val current = loadRecentSearchEntries().toMutableList()
         current.removeAll { it.query.equals(query, ignoreCase = true) }
-        current.add(0, RecentSearchEntry(query, System.currentTimeMillis()))
+        current.add(0, RecentSearchEntry(query, timeMillisProvider()))
         val updated = current.take(50) // Max 50 entries
         saveRecentSearchEntries(updated)
         _recentSearches.value = updated.map { it.query }
     }
 
     fun removeRecentSearch(query: String) {
+        if (!ensureAuthorizedOrLock(refreshActivity = true)) return
         val current = loadRecentSearchEntries().toMutableList()
         current.removeAll { it.query.equals(query, ignoreCase = true) }
         saveRecentSearchEntries(current)
@@ -230,6 +534,7 @@ class UniversalSearchViewModel(
     }
 
     fun clearRecentSearches() {
+        if (!ensureAuthorizedOrLock(refreshActivity = false)) return
         _recentSearches.value = emptyList()
         saveRecentSearchEntries(emptyList())
     }
@@ -237,11 +542,12 @@ class UniversalSearchViewModel(
     private data class RecentSearchEntry(val query: String, val timestamp: Long)
 
     private fun loadRecentSearchEntries(): List<RecentSearchEntry> {
+        if (!isAuthorizedForProtectedSearch()) return emptyList()
         val list = mutableListOf<RecentSearchEntry>()
         try {
             val jsonStr = securityPreferences.recentSearchesJson
             val array = JSONArray(jsonStr)
-            val now = System.currentTimeMillis()
+            val now = timeMillisProvider()
             val thirtyDaysMs = 30L * 24 * 60 * 60 * 1000
 
             for (i in 0 until array.length()) {
@@ -261,7 +567,9 @@ class UniversalSearchViewModel(
     }
 
     private fun saveRecentSearchEntries(entries: List<RecentSearchEntry>) {
-        viewModelScope.launch(Dispatchers.IO) {
+        if (!isAuthorizedForProtectedSearch()) return
+        viewModelScope.launch(ioDispatcher) {
+            if (!isAuthorizedForProtectedSearch()) return@launch
             try {
                 val array = JSONArray()
                 entries.forEach { entry ->
@@ -276,27 +584,40 @@ class UniversalSearchViewModel(
     }
 
     private fun loadRecentSearches() {
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(ioDispatcher) {
+            if (!isAuthorizedForProtectedSearch()) {
+                _recentSearches.value = emptyList()
+                return@launch
+            }
             val entries = loadRecentSearchEntries()
-            val now = System.currentTimeMillis()
+            val now = timeMillisProvider()
             val thirtyDaysMs = 30L * 24 * 60 * 60 * 1000
             val activeEntries = entries.filter { now - it.timestamp <= thirtyDaysMs }.take(50)
             if (activeEntries.size < entries.size) {
                 saveRecentSearchEntries(activeEntries)
             }
-            _recentSearches.value = activeEntries.map { it.query }
+            if (isAuthorizedForProtectedSearch()) {
+                _recentSearches.value = activeEntries.map { it.query }
+            } else {
+                _recentSearches.value = emptyList()
+            }
         }
+    }
+
+    override fun onCleared() {
+        clearSearchSessionState()
+        super.onCleared()
     }
 
     class Factory(private val context: Context) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            val db = VaultDatabase.getInstance(context.applicationContext)
-            val vaultDao = db.vaultDao()
-            val auditDao = db.auditLogDao()
+            val appContext = context.applicationContext
+            val vaultDao = VaultDatabase.liveVaultDao(appContext)
+            val auditDao = VaultDatabase.liveAuditLogDao(appContext)
 
             val encryptionService = EncryptionServiceImpl()
-            val storageService = StorageServiceImpl(context.applicationContext)
+            val storageService = StorageServiceImpl(appContext)
             val metadataService = MetadataServiceImpl(vaultDao)
             val integrityService = IntegrityServiceImpl(storageService, metadataService)
             val trashService = TrashServiceImpl(vaultDao, metadataService, storageService)

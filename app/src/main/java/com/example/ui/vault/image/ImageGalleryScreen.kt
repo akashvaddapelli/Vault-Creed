@@ -1,5 +1,6 @@
 package com.example.ui.vault.image
 
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -61,6 +62,19 @@ fun ImageGalleryScreen(
 
     var isSearchActive by remember { mutableStateOf(false) }
     var isSortMenuExpanded by remember { mutableStateOf(false) }
+
+    BackHandler(
+        enabled = (isSelectionMode || isSearchActive) &&
+            activeViewerItem == null &&
+            confirmationDialog == null
+    ) {
+        if (isSelectionMode) {
+            viewModel.clearSelection()
+        } else if (isSearchActive) {
+            isSearchActive = false
+            viewModel.updateSearchQuery("")
+        }
+    }
 
     // Multi-photo picker launcher
     val photoPickerLauncher = rememberLauncherForActivityResult(

@@ -1,10 +1,11 @@
 package com.example.ui.vault.video
 
-import android.app.Activity
 import android.content.Context
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.view.ViewGroup
-import android.view.WindowManager
+import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
 import androidx.compose.animation.*
 import androidx.compose.foundation.background
@@ -41,6 +42,7 @@ import com.example.data.storage.contract.EncryptionService
 import com.example.data.storage.contract.StorageService
 import com.example.data.storage.model.AuditEventType
 import com.example.data.storage.model.AuditLogSeverity
+import com.example.security.EnforceSecureWindowFlag
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -58,7 +60,7 @@ enum class VideoScaleMode(val label: String, val mode: Int) {
  * Material 3 Secure Video Player with Media3 ExoPlayer Integration.
  *
  * Security & Feature Highlights:
- * 1. Enforces [WindowManager.LayoutParams.FLAG_SECURE] to block screen recording and screenshots.
+ * 1. Enforces [android.view.WindowManager.LayoutParams.FLAG_SECURE] to block screen recording and screenshots.
  * 2. Zero-Disk-Trace streaming via [SecureVaultDataSourceFactory].
  * 3. Play, Pause, Seek (+10s / -10s), Speed (0.5x-2.0x), Mute, Repeat/Loop.
  * 4. Picture Ratio / Aspect Scaling toggle.
@@ -73,27 +75,20 @@ fun SecureVideoPlayer(
     encryptionService: EncryptionService,
     auditLogService: AuditLogService? = null,
     onClose: () -> Unit,
-    onExportRequested: () -> Unit
+    onExportRequested: () -> Unit,
+    onRegisterPlayerCleanup: ((() -> Unit)?) -> Unit = {}
 ) {
     val context = LocalContext.current
-    val activity = context as? Activity
     val scope = rememberCoroutineScope()
 
-    // Flag Secure enforcement
-    DisposableEffect(Unit) {
-        activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        auditLogService?.let {
-            scope.launch {
-                it.logEvent(
-                    eventType = AuditEventType.VIDEO_VIEWED,
-                    description = "Started secure playback session for video '${payload.metadata.displayName}'",
-                    severity = AuditLogSeverity.INFO
-                )
-            }
-        }
-        onDispose {
-            activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        }
+    EnforceSecureWindowFlag("SecureVideoPlayer")
+
+    LaunchedEffect(payload.metadata.id) {
+        auditLogService?.logEvent(
+            eventType = AuditEventType.VIDEO_VIEWED,
+            description = "Started secure playback session for video '${payload.metadata.displayName}'",
+            severity = AuditLogSeverity.INFO
+        )
     }
 
     // Player States
@@ -123,6 +118,28 @@ fun SecureVideoPlayer(
             prepare()
             playWhenReady = true
         }
+    }
+
+    val isPlayerReleased = remember(exoPlayer) { java.util.concurrent.atomic.AtomicBoolean(false) }
+
+    val releasePlayer = remember(exoPlayer) {
+        {
+            if (isPlayerReleased.compareAndSet(false, true)) {
+                val releaseAction = {
+                    runCatching { exoPlayer.stop() }
+                    runCatching { exoPlayer.release() }
+                }
+                if (Looper.myLooper() == Looper.getMainLooper()) {
+                    releaseAction()
+                } else {
+                    Handler(Looper.getMainLooper()).post { releaseAction() }
+                }
+            }
+        }
+    }
+
+    BackHandler {
+        onClose()
     }
 
     // ExoPlayer Listener
@@ -163,11 +180,12 @@ fun SecureVideoPlayer(
             }
         }
         exoPlayer.addListener(listener)
+        onRegisterPlayerCleanup(releasePlayer)
 
         onDispose {
+            onRegisterPlayerCleanup(null)
             exoPlayer.removeListener(listener)
-            exoPlayer.stop()
-            exoPlayer.release()
+            releasePlayer()
         }
     }
 

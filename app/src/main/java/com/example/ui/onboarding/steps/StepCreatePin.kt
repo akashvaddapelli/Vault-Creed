@@ -20,6 +20,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.domain.PinValidator
 
 @Composable
 fun StepCreatePin(
@@ -49,7 +50,7 @@ fun StepCreatePin(
             Spacer(modifier = Modifier.height(8.dp))
 
             Text(
-                text = "Set a secure numeric PIN to unlock your encrypted vault. It must be between 6 and 12 digits.",
+                text = "Set a secure numeric PIN to unlock your encrypted vault. It must be between ${PinValidator.MIN_DIGITS} and ${PinValidator.MAX_DIGITS} digits.",
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -62,7 +63,7 @@ fun StepCreatePin(
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("create_pin_input"),
-                label = { Text("Vault PIN (6–12 Digits)") },
+                label = { Text("Vault PIN (${PinValidator.MIN_DIGITS}–${PinValidator.MAX_DIGITS} Digits)") },
                 placeholder = { Text("• • • • • •") },
                 leadingIcon = {
                     Icon(
@@ -89,7 +90,7 @@ fun StepCreatePin(
                         )
                     } else {
                         Text(
-                            text = "${pin.length}/12 Digits entered (Numbers only)",
+                            text = "${pin.length}/${PinValidator.MAX_DIGITS} Digits entered (Numbers only)",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModelProvider
 import com.example.data.SecurityPreferences
 import com.example.domain.EmailValidator
 import com.example.domain.PinValidator
+import com.example.security.KeystoreHelper
 import com.example.security.PinHasher
 import com.example.security.RecoveryCodeManager
 import com.example.security.TotpManager
@@ -15,7 +16,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 
 class OnboardingViewModel(
-    private val securityPreferences: SecurityPreferences
+    private val securityPreferences: SecurityPreferences,
+    private val timeSecondsProvider: () -> Long = { System.currentTimeMillis() / 1000L }
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(
@@ -32,7 +34,12 @@ class OnboardingViewModel(
     }
 
     private fun initializeSecurityParameters() {
-        var secret = securityPreferences.totpSecret
+        var secret = when (val result = securityPreferences.getTotpSecretResult()) {
+            is KeystoreHelper.DecryptionResult.Success -> {
+                if (TotpManager.isValidSecret(result.plaintext)) result.plaintext else ""
+            }
+            is KeystoreHelper.DecryptionResult.Failure -> ""
+        }
         if (secret.isEmpty()) {
             secret = TotpManager.generateSecretKey(16)
         }
@@ -138,6 +145,8 @@ class OnboardingViewModel(
 
         _uiState.update {
             it.copy(
+                pin = "",
+                confirmPin = "",
                 pinError = null,
                 currentStep = OnboardingStep.RECOVERY_CODES
             )
@@ -162,7 +171,7 @@ class OnboardingViewModel(
 
     // Step 6: Microsoft Authenticator TOTP
     fun onTotpCodeChanged(code: String) {
-        val digitsOnly = code.filter { it.isDigit() }.take(6)
+        val digitsOnly = code.filter { it in '0'..'9' }.take(6)
         _uiState.update {
             it.copy(
                 totpVerificationCode = digitsOnly,
@@ -176,26 +185,56 @@ class OnboardingViewModel(
         val secret = state.totpSecret
         val inputCode = state.totpVerificationCode
 
-        if (inputCode.length != 6) {
-            _uiState.update { it.copy(totpError = "Please enter the full 6-digit code from Microsoft Authenticator.") }
+        if (inputCode.length != 6 || !inputCode.all { it in '0'..'9' }) {
+            securityPreferences.isTotpVerified = false
+            _uiState.update {
+                it.copy(
+                    isTotpVerified = false,
+                    totpError = "Please enter the full 6-digit code from Microsoft Authenticator."
+                )
+            }
             return false
         }
 
-        val isValid = TotpManager.verifyCode(secret, inputCode)
-        if (isValid) {
-            securityPreferences.totpSecret = secret
-            securityPreferences.isTotpVerified = true
+        if (!TotpManager.isValidSecret(secret)) {
+            securityPreferences.isTotpVerified = false
             _uiState.update {
                 it.copy(
-                    isTotpVerified = true,
-                    totpError = null,
-                    currentStep = OnboardingStep.FINISH
+                    isTotpVerified = false,
+                    totpError = "Authenticator setup key is invalid. Please restart setup."
                 )
             }
-            return true
+            return false
+        }
+
+        val isValid = TotpManager.verifyCode(secret, inputCode, timeSecondsProvider())
+        if (isValid) {
+            return try {
+                securityPreferences.totpSecret = secret
+                securityPreferences.isTotpVerified = true
+                _uiState.update {
+                    it.copy(
+                        isTotpVerified = true,
+                        totpError = null,
+                        currentStep = OnboardingStep.FINISH
+                    )
+                }
+                true
+            } catch (_: Exception) {
+                securityPreferences.isTotpVerified = false
+                _uiState.update {
+                    it.copy(
+                        isTotpVerified = false,
+                        totpError = "Unable to securely save authenticator configuration. Please try again."
+                    )
+                }
+                false
+            }
         } else {
+            securityPreferences.isTotpVerified = false
             _uiState.update {
                 it.copy(
+                    isTotpVerified = false,
                     totpError = "Invalid verification code. Please check your authenticator app and try again."
                 )
             }
@@ -208,6 +247,11 @@ class OnboardingViewModel(
         securityPreferences.isOnboardingCompleted = true
         _uiState.update {
             it.copy(
+                pin = "",
+                confirmPin = "",
+                pinError = null,
+                totpVerificationCode = "",
+                totpError = null,
                 isOnboardingCompleted = true
             )
         }
@@ -221,11 +265,26 @@ class OnboardingViewModel(
             OnboardingStep.RECOVERY_EMAIL -> OnboardingStep.WELCOME
             OnboardingStep.CREATE_PIN -> OnboardingStep.RECOVERY_EMAIL
             OnboardingStep.CONFIRM_PIN -> OnboardingStep.CREATE_PIN
-            OnboardingStep.RECOVERY_CODES -> OnboardingStep.CONFIRM_PIN
+            OnboardingStep.RECOVERY_CODES -> OnboardingStep.CREATE_PIN
             OnboardingStep.TOTP_SETUP -> OnboardingStep.RECOVERY_CODES
             OnboardingStep.FINISH -> OnboardingStep.TOTP_SETUP
         }
-        _uiState.update { it.copy(currentStep = previousStep) }
+        _uiState.update {
+            when (current) {
+                OnboardingStep.CONFIRM_PIN -> it.copy(
+                    currentStep = previousStep,
+                    confirmPin = "",
+                    pinError = null
+                )
+                OnboardingStep.RECOVERY_CODES -> it.copy(
+                    currentStep = previousStep,
+                    pin = "",
+                    confirmPin = "",
+                    pinError = null
+                )
+                else -> it.copy(currentStep = previousStep)
+            }
+        }
     }
 
     // Re-run onboarding (Reset)
@@ -246,6 +305,18 @@ class OnboardingViewModel(
 
     fun clearSnackbar() {
         _uiState.update { it.copy(snackbarMessage = null) }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        _uiState.update {
+            it.copy(
+                pin = "",
+                confirmPin = "",
+                totpVerificationCode = "",
+                totpSecret = ""
+            )
+        }
     }
 
     class Factory(private val context: Context) : ViewModelProvider.Factory {

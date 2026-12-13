@@ -4,7 +4,9 @@ import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import com.example.data.SecurityPreferences
+import com.example.domain.PinValidator
 import com.example.security.PinHasher
+import com.example.security.SessionManager
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -18,14 +20,16 @@ data class VaultPinUiState(
 )
 
 class VaultPinViewModel(
-    private val securityPreferences: SecurityPreferences
+    private val securityPreferences: SecurityPreferences,
+    private val sessionManager: SessionManager? = null
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(VaultPinUiState())
     val uiState: StateFlow<VaultPinUiState> = _uiState.asStateFlow()
 
     fun onPinNumberClick(digit: String) {
-        if (_uiState.value.pinInput.length < 8) {
+        if (digit.length != 1 || !digit[0].isDigit()) return
+        if (_uiState.value.pinInput.length < PinValidator.MAX_DIGITS) {
             _uiState.update { 
                 it.copy(
                     pinInput = it.pinInput + digit,
@@ -74,18 +78,23 @@ class VaultPinViewModel(
 
         _uiState.update { it.copy(isUnlocking = true) }
 
-        val salt = securityPreferences.pinSalt
-        val hash = securityPreferences.pinHash
-
-        val isValid = PinHasher.verifyPin(enteredPin, salt, hash)
+        val isValid = try {
+            val salt = securityPreferences.pinSalt
+            val hash = securityPreferences.pinHash
+            PinHasher.verifyPin(enteredPin, salt, hash)
+        } catch (_: Exception) {
+            false
+        }
 
         // Zeroize PIN input in state immediately
         _uiState.update { it.copy(pinInput = "", isUnlocking = false) }
 
         if (isValid) {
+            sessionManager?.startVaultSession()
             _uiState.update { it.copy(errorMessage = null, triggerShake = false) }
             onSuccess()
         } else {
+            sessionManager?.lockVaultSessionNow()
             // Show generic non-revealing error message as mandated
             _uiState.update { 
                 it.copy(
@@ -100,11 +109,20 @@ class VaultPinViewModel(
         _uiState.update { it.copy(triggerShake = false) }
     }
 
+    override fun onCleared() {
+        super.onCleared()
+        resetPinState()
+    }
+
     class Factory(private val context: Context) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
             if (modelClass.isAssignableFrom(VaultPinViewModel::class.java)) {
-                return VaultPinViewModel(SecurityPreferences(context.applicationContext)) as T
+                val appContext = context.applicationContext
+                return VaultPinViewModel(
+                    securityPreferences = SecurityPreferences(appContext),
+                    sessionManager = SessionManager.getInstance(appContext)
+                ) as T
             }
             throw IllegalArgumentException("Unknown ViewModel class")
         }

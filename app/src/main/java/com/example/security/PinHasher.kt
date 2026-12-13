@@ -35,10 +35,14 @@ object PinHasher {
     fun hashPin(pinCharArrayList: CharArray, saltHex: String): String {
         val saltBytes = hexToByteArray(saltHex)
         val spec = PBEKeySpec(pinCharArrayList, saltBytes, ITERATIONS, KEY_LENGTH_BITS)
-        val skf = SecretKeyFactory.getInstance(ALGORITHM)
-        val hashBytes = skf.generateSecret(spec).encoded
-        spec.clearPassword() // Clear PINCharArray from heap memory after use
-        return hashBytes.toHexString()
+        return try {
+            val skf = SecretKeyFactory.getInstance(ALGORITHM)
+            val hashBytes = skf.generateSecret(spec).encoded
+            hashBytes.toHexString()
+        } finally {
+            spec.clearPassword() // Clear PINCharArray from heap memory after use
+            saltBytes.fill(0)
+        }
     }
 
     /**
@@ -46,17 +50,26 @@ object PinHasher {
      */
     fun hashPin(pin: String, saltHex: String): String {
         val charArray = pin.toCharArray()
-        val hash = hashPin(charArray, saltHex)
-        charArray.fill('0') // Zeroize PIN memory
-        return hash
+        return try {
+            hashPin(charArray, saltHex)
+        } finally {
+            charArray.fill('\u0000') // Zeroize PIN memory
+        }
     }
 
     /**
      * Verifies if a user-entered PIN matches the stored salt and hash using constant-time comparison.
      */
     fun verifyPin(enteredPin: String, storedSaltHex: String, storedHashHex: String): Boolean {
-        val computedHashHex = hashPin(enteredPin, storedSaltHex)
-        return constantTimeEquals(computedHashHex, storedHashHex)
+        if (enteredPin.isEmpty() || storedSaltHex.isEmpty() || storedHashHex.isEmpty() || storedSaltHex.length % 2 != 0) {
+            return false
+        }
+        return try {
+            val computedHashHex = hashPin(enteredPin, storedSaltHex)
+            constantTimeEquals(computedHashHex, storedHashHex)
+        } catch (_: Exception) {
+            false
+        }
     }
 
     /**

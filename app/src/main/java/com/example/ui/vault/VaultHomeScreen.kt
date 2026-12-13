@@ -1,7 +1,11 @@
 package com.example.ui.vault
 
 import androidx.compose.animation.*
+import com.example.data.SecurityPreferences
 import com.example.data.model.VaultCategoryType
+import com.example.security.EnforceSecureWindowFlag
+import com.example.security.SessionManager
+import com.example.security.refreshVaultSessionOnInteraction
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -19,6 +23,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -28,8 +33,18 @@ import androidx.compose.ui.unit.sp
 @Composable
 fun VaultHomeScreen(
     onCategorySelected: (VaultCategoryType) -> Unit,
-    onLockVault: () -> Unit
+    onLockVault: () -> Unit,
+    sessionManager: SessionManager? = null,
+    securityPreferences: SecurityPreferences? = null
 ) {
+    EnforceSecureWindowFlag("VaultHomeScreen")
+    val context = LocalContext.current
+    val resolvedSessionManager = remember(context, sessionManager) {
+        sessionManager ?: SessionManager.getInstance(context.applicationContext)
+    }
+    val resolvedSecurityPreferences = remember(context, securityPreferences) {
+        securityPreferences ?: SecurityPreferences(context.applicationContext)
+    }
     val categories = remember { VaultCategoryItem.getAllCategories() }
     var searchQuery by remember { mutableStateOf("") }
     val snackbarHostState = remember { SnackbarHostState() }
@@ -51,6 +66,9 @@ fun VaultHomeScreen(
     }
 
     Scaffold(
+        modifier = Modifier.refreshVaultSessionOnInteraction(resolvedSessionManager) {
+            resolvedSecurityPreferences.sessionTimeoutSeconds
+        },
         topBar = {
             CenterAlignedTopAppBar(
                 title = {
