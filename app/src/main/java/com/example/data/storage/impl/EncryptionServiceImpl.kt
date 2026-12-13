@@ -69,14 +69,27 @@ class EncryptionServiceImpl : EncryptionService {
     }
 
     override suspend fun encrypt(plaintext: ByteArray): Result<ByteArray> {
+        return encryptInternal(plaintext, associatedData = null)
+    }
+
+    override suspend fun encryptWithAad(plaintext: ByteArray, associatedData: ByteArray): Result<ByteArray> {
+        return encryptInternal(plaintext, associatedData = associatedData)
+    }
+
+    private fun encryptInternal(plaintext: ByteArray, associatedData: ByteArray?): Result<ByteArray> {
+        var iv: ByteArray? = null
+        var ciphertext: ByteArray? = null
         return try {
             val secretKey = getOrCreateMasterKey(CURRENT_SECURITY_PROFILE_VERSION)
             val cipher = Cipher.getInstance(TRANSFORMATION)
             cipher.init(Cipher.ENCRYPT_MODE, secretKey)
-            
-            val iv = cipher.iv
-            require(iv.size == GCM_IV_LENGTH_BYTES) { "Invalid IV length generated" }
-            val ciphertext = cipher.doFinal(plaintext)
+
+            iv = cipher.iv
+            require(iv != null && iv.size == GCM_IV_LENGTH_BYTES) { "Invalid IV length generated" }
+            if (associatedData != null && associatedData.isNotEmpty()) {
+                cipher.updateAAD(associatedData)
+            }
+            ciphertext = cipher.doFinal(plaintext)
 
             // Pack IV + Ciphertext into single byte array
             val packed = ByteArray(GCM_IV_LENGTH_BYTES + ciphertext.size)
@@ -86,31 +99,50 @@ class EncryptionServiceImpl : EncryptionService {
             Result.success(packed)
         } catch (e: Exception) {
             Result.failure(StorageError.CorruptedData("Encryption failure", e))
+        } finally {
+            iv?.fill(0)
+            ciphertext?.fill(0)
         }
     }
 
     override suspend fun decrypt(ciphertext: ByteArray): Result<ByteArray> {
+        return decryptInternal(ciphertext, associatedData = null)
+    }
+
+    override suspend fun decryptWithAad(ciphertext: ByteArray, associatedData: ByteArray): Result<ByteArray> {
+        return decryptInternal(ciphertext, associatedData = associatedData)
+    }
+
+    private fun decryptInternal(ciphertext: ByteArray, associatedData: ByteArray?): Result<ByteArray> {
+        var iv: ByteArray? = null
+        var ciphertextOnly: ByteArray? = null
         return try {
             if (ciphertext.size < GCM_IV_LENGTH_BYTES) {
                 return Result.failure(StorageError.CorruptedData("Ciphertext payload too short"))
             }
 
             val secretKey = getOrCreateMasterKey(CURRENT_SECURITY_PROFILE_VERSION)
-            val iv = ByteArray(GCM_IV_LENGTH_BYTES)
+            iv = ByteArray(GCM_IV_LENGTH_BYTES)
             System.arraycopy(ciphertext, 0, iv, 0, GCM_IV_LENGTH_BYTES)
 
             val ciphertextOnlyLength = ciphertext.size - GCM_IV_LENGTH_BYTES
-            val ciphertextOnly = ByteArray(ciphertextOnlyLength)
+            ciphertextOnly = ByteArray(ciphertextOnlyLength)
             System.arraycopy(ciphertext, GCM_IV_LENGTH_BYTES, ciphertextOnly, 0, ciphertextOnlyLength)
 
             val cipher = Cipher.getInstance(TRANSFORMATION)
             val gcmSpec = GCMParameterSpec(GCM_TAG_LENGTH_BITS, iv)
             cipher.init(Cipher.DECRYPT_MODE, secretKey, gcmSpec)
+            if (associatedData != null && associatedData.isNotEmpty()) {
+                cipher.updateAAD(associatedData)
+            }
 
             val decrypted = cipher.doFinal(ciphertextOnly)
             Result.success(decrypted)
         } catch (e: Exception) {
             Result.failure(StorageError.CorruptedData("Decryption failure or payload tampered", e))
+        } finally {
+            iv?.fill(0)
+            ciphertextOnly?.fill(0)
         }
     }
 

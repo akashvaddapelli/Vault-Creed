@@ -43,6 +43,13 @@ class StorageServiceImpl(
         val lifecycleState: VaultFileLifecycleState
     )
 
+    internal data class FileIntegritySnapshot(
+        val file: File,
+        val revision: Long,
+        val ciphertextSha256: String,
+        val lifecycleState: VaultFileLifecycleState
+    )
+
     private class VaultCoordinator {
         val lifecycleStateMap = ConcurrentHashMap<String, VaultFileLifecycleState>()
         private val itemMutexes = ConcurrentHashMap<String, Mutex>()
@@ -166,6 +173,19 @@ class StorageServiceImpl(
         private fun computeSha256Hex(bytes: ByteArray): String {
             val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
             return digest.joinToString("") { "%02x".format(it) }
+        }
+
+        private fun computeFileSha256Hex(file: File): String {
+            val digest = MessageDigest.getInstance("SHA-256")
+            val buffer = ByteArray(64 * 1024)
+            file.inputStream().use { input ->
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read <= 0) break
+                    digest.update(buffer, 0, read)
+                }
+            }
+            return digest.digest().joinToString("") { "%02x".format(it) }
         }
 
         internal suspend fun <T> withVaultRestoreLock(
@@ -413,6 +433,61 @@ class StorageServiceImpl(
         }
     }
 
+    suspend fun <T> writeEncryptedPayloadStreaming(
+        itemId: String,
+        writer: suspend (File) -> Result<T>
+    ): Result<T> {
+        ensureVaultReconciled()
+        return coordinator.withItemLock(itemId) {
+            val targetFolder = File(vaultRoot, "temp")
+            val tempFile = File(targetFolder, "$itemId.tmp")
+            val finalFile = File(targetFolder, "$itemId.enc")
+            try {
+                if (!targetFolder.exists()) targetFolder.mkdirs()
+                if (tempFile.exists()) tempFile.delete()
+
+                val writeActionResult = writer(tempFile)
+                if (writeActionResult.isFailure) {
+                    tempFile.delete()
+                    return@withItemLock writeActionResult
+                }
+
+                if (!tempFile.exists()) {
+                    return@withItemLock Result.failure(
+                        StorageError.StorageUnavailable("Streaming write produced no output file for item $itemId")
+                    )
+                }
+
+                val moved = tempFile.renameTo(finalFile) || (finalFile.delete() && tempFile.renameTo(finalFile))
+                if (!moved || !finalFile.exists()) {
+                    tempFile.delete()
+                    return@withItemLock Result.failure(
+                        StorageError.StorageUnavailable("Failed to commit streamed encrypted payload for item $itemId")
+                    )
+                }
+
+                coordinator.bumpRevision(itemId)
+                lifecycleStateMap[itemId] = VaultFileLifecycleState.ENCRYPTED
+                writeActionResult
+            } catch (e: Exception) {
+                tempFile.delete()
+                Result.failure(StorageError.StorageUnavailable("Failed streaming payload write for item $itemId", e))
+            }
+        }
+    }
+
+    suspend fun resolvePayloadFileForRead(itemId: String): Result<File> {
+        ensureVaultReconciled()
+        return coordinator.withItemLock(itemId) {
+            val file = findPayloadFile(itemId)
+            if (file == null || !file.exists()) {
+                Result.failure(StorageError.ItemNotFound(itemId))
+            } else {
+                Result.success(file)
+            }
+        }
+    }
+
     override suspend fun readEncryptedPayload(itemId: String): Result<ByteArray> {
         ensureVaultReconciled()
         return coordinator.withItemLock(itemId) {
@@ -481,6 +556,66 @@ class StorageServiceImpl(
         }
     }
 
+    internal suspend fun readFileIntegritySnapshot(itemId: String): Result<FileIntegritySnapshot> {
+        ensureVaultReconciled()
+        return coordinator.withItemLock(itemId) {
+            try {
+                val file = findPayloadFile(itemId) ?: return@withItemLock Result.failure(StorageError.ItemNotFound(itemId))
+                val ciphertextSha256 = computeFileSha256Hex(file)
+                val revision = coordinator.getRevision(itemId)
+                val state = getLifecycleStateLocked(itemId)
+                Result.success(
+                    FileIntegritySnapshot(
+                        file = file,
+                        revision = revision,
+                        ciphertextSha256 = ciphertextSha256,
+                        lifecycleState = state
+                    )
+                )
+            } catch (e: Exception) {
+                Result.failure(StorageError.CorruptedData("Failed to snapshot payload file for item $itemId", e))
+            }
+        }
+    }
+
+    internal suspend fun quarantineIfFileSnapshotCurrent(
+        itemId: String,
+        snapshot: FileIntegritySnapshot
+    ): Result<Unit> {
+        ensureVaultReconciled()
+        return coordinator.withItemLock(itemId) {
+            val currentRevision = coordinator.getRevision(itemId)
+            if (currentRevision != snapshot.revision) {
+                return@withItemLock Result.failure(
+                    StorageError.IntegrityFailure(
+                        "Quarantine aborted for item $itemId: payload changed during verification (stale verification)"
+                    )
+                )
+            }
+            val currentFile = findPayloadFile(itemId)
+            if (currentFile == null || !currentFile.exists()) {
+                return@withItemLock Result.failure(
+                    StorageError.ItemNotFound(itemId, "Cannot quarantine item $itemId: encrypted payload file not found")
+                )
+            }
+            val currentCiphertextSha256 = try {
+                computeFileSha256Hex(currentFile)
+            } catch (e: Exception) {
+                return@withItemLock Result.failure(
+                    StorageError.StorageUnavailable("Failed to validate current payload before quarantine for item $itemId", e)
+                )
+            }
+            if (currentCiphertextSha256 != snapshot.ciphertextSha256) {
+                return@withItemLock Result.failure(
+                    StorageError.IntegrityFailure(
+                        "Quarantine aborted for item $itemId: on-disk payload changed during verification (stale verification)"
+                    )
+                )
+            }
+            updateLifecycleStateLocked(itemId, VaultFileLifecycleState.QUARANTINED)
+        }
+    }
+
     override suspend fun deletePayload(itemId: String): Result<Unit> {
         ensureVaultReconciled()
         return coordinator.withItemLock(itemId) {
@@ -497,7 +632,11 @@ class StorageServiceImpl(
 
     override suspend fun getAvailableSpaceBytes(): Long {
         ensureVaultReconciled()
-        return context.filesDir.freeSpace
+        return try {
+            android.os.StatFs(context.filesDir.absolutePath).availableBytes
+        } catch (_: Exception) {
+            context.filesDir.freeSpace
+        }
     }
 
     override suspend fun getLifecycleState(itemId: String): VaultFileLifecycleState {

@@ -15,6 +15,7 @@ import com.example.data.storage.model.AuditEventType
 import com.example.data.storage.model.AuditLogSeverity
 import com.example.domain.PinValidator
 import com.example.security.PinHasher
+import com.example.security.RecoveryCodeManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -268,6 +269,47 @@ class SettingsViewModel(
                 )
             }
             Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Regenerates 5 new single-use recovery codes after verifying Vault PIN.
+     * All previously stored codes are immediately invalidated and replaced with salted PBKDF2 hashes.
+     */
+    fun regenerateRecoveryCodes(vaultPin: String): Result<List<String>> {
+        return try {
+            val currentSalt = securityPreferences.pinSalt
+            val currentHash = securityPreferences.pinHash
+
+            if (!PinHasher.verifyPin(vaultPin, currentSalt, currentHash)) {
+                viewModelScope.launch(Dispatchers.IO) {
+                    runCatching {
+                        resolveAuditLogService()?.logEvent(
+                            eventType = AuditEventType.VAULT_PIN_FAILURE,
+                            description = "Failed attempt to regenerate recovery codes: Incorrect PIN.",
+                            severity = AuditLogSeverity.WARNING
+                        )
+                    }
+                }
+                return Result.failure(Exception("Incorrect Vault PIN entered."))
+            }
+
+            val newCodes = RecoveryCodeManager.generateRecoveryCodes(5)
+            securityPreferences.saveRecoveryCodes(newCodes)
+
+            viewModelScope.launch(Dispatchers.IO) {
+                runCatching {
+                    resolveAuditLogService()?.logEvent(
+                        eventType = AuditEventType.RECOVERY_CODES_REGENERATED,
+                        description = "Recovery codes regenerated successfully.",
+                        severity = AuditLogSeverity.WARNING
+                    )
+                }
+            }
+
+            Result.success(newCodes)
         } catch (e: Exception) {
             Result.failure(e)
         }

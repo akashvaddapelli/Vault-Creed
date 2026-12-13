@@ -43,6 +43,7 @@ import com.example.data.storage.contract.StorageService
 import com.example.data.storage.model.AuditEventType
 import com.example.data.storage.model.AuditLogSeverity
 import com.example.security.EnforceSecureWindowFlag
+import com.example.security.SessionManager
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -74,6 +75,7 @@ fun SecureVideoPlayer(
     storageService: StorageService,
     encryptionService: EncryptionService,
     auditLogService: AuditLogService? = null,
+    sessionManager: SessionManager? = null,
     onClose: () -> Unit,
     onExportRequested: () -> Unit,
     onRegisterPlayerCleanup: ((() -> Unit)?) -> Unit = {}
@@ -103,14 +105,18 @@ fun SecureVideoPlayer(
     var isSpeedMenuExpanded by remember { mutableStateOf(false) }
     var isScaleMenuExpanded by remember { mutableStateOf(false) }
 
+    val dataSourceFactory = remember(payload.metadata.id, sessionManager) {
+        SecureVaultDataSourceFactory(
+            itemId = payload.metadata.id,
+            storageService = storageService,
+            encryptionService = encryptionService,
+            sessionManager = sessionManager
+        )
+    }
+
     // Initialize ExoPlayer
-    val exoPlayer = remember(payload.metadata.id) {
+    val exoPlayer = remember(payload.metadata.id, dataSourceFactory) {
         ExoPlayer.Builder(context).build().apply {
-            val dataSourceFactory = SecureVaultDataSourceFactory(
-                itemId = payload.metadata.id,
-                storageService = storageService,
-                encryptionService = encryptionService
-            )
             val mediaSource = ProgressiveMediaSource.Factory(dataSourceFactory)
                 .createMediaSource(MediaItem.fromUri(Uri.parse("vault://video/${payload.metadata.id}")))
 
@@ -122,12 +128,14 @@ fun SecureVideoPlayer(
 
     val isPlayerReleased = remember(exoPlayer) { java.util.concurrent.atomic.AtomicBoolean(false) }
 
-    val releasePlayer = remember(exoPlayer) {
+    val releasePlayer = remember(exoPlayer, dataSourceFactory) {
         {
             if (isPlayerReleased.compareAndSet(false, true)) {
+                dataSourceFactory.releaseAndWipeAll()
                 val releaseAction = {
                     runCatching { exoPlayer.stop() }
                     runCatching { exoPlayer.release() }
+                    dataSourceFactory.releaseAndWipeAll()
                 }
                 if (Looper.myLooper() == Looper.getMainLooper()) {
                     releaseAction()

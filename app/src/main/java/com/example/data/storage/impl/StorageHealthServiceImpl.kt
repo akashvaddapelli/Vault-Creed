@@ -1,6 +1,7 @@
 package com.example.data.storage.impl
 
 import android.content.Context
+import android.os.StatFs
 import com.example.data.model.VaultItemStatus
 import com.example.data.storage.contract.StorageHealthService
 import com.example.data.storage.db.VaultDao
@@ -9,11 +10,13 @@ import com.example.data.storage.model.StorageHealthStatus
 import com.example.data.storage.model.VaultFileLifecycleState
 import com.example.ui.settings.RestoreRecoveryManager
 import com.example.ui.settings.StartupRecoveryBlockedException
+import com.example.ui.vault.document.DocumentPreviewTempManager
 import java.io.File
 
 /**
  * Implementation of [StorageHealthService] providing internal health monitoring for the vault engine.
- * Calculates directory sizes, metadata records, device storage capacity, and quarantine/corruption status.
+ * Calculates directory sizes from the real vault/ and cache locations, metadata records,
+ * per-category totals from database records, device storage capacity via [StatFs], and quarantine status.
  */
 class StorageHealthServiceImpl(
     private val context: Context,
@@ -24,20 +27,13 @@ class StorageHealthServiceImpl(
         File(context.filesDir, "vault").apply { if (!exists()) mkdirs() }
     }
 
-    private fun getDirectorySizeBytes(dirName: String): Long {
-        val dir = File(vaultRoot, dirName)
+    private fun sumDirectoryFiles(dir: File): Long {
         if (!dir.exists() || !dir.isDirectory) return 0L
-        return dir.walkTopDown().filter { it.isFile }.map { it.length() }.sum()
+        return dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
     }
 
-    private fun getCacheDirectorySizeBytes(): Long {
-        val exportCache = File(context.cacheDir, "vault_exports")
-        val rootCache = context.cacheDir
-        var size = 0L
-        if (exportCache.exists()) {
-            size += exportCache.walkTopDown().filter { it.isFile }.map { it.length() }.sum()
-        }
-        return size
+    private fun getDirectorySizeBytes(dirName: String): Long {
+        return sumDirectoryFiles(File(vaultRoot, dirName))
     }
 
     override suspend fun getStorageHealthMetrics(): Result<StorageHealthMetrics> {
@@ -45,25 +41,64 @@ class StorageHealthServiceImpl(
             RestoreRecoveryManager.ensureReconciledOrThrow(context.applicationContext)
             val allEntities = vaultDao.getAllItemsSync()
             val activeEntities = allEntities.filter { it.status == VaultItemStatus.ACTIVE.name }
-            val trashedEntities = allEntities.filter { it.status == VaultItemStatus.TRASHED.name }
             val quarantinedEntities = allEntities.filter { it.status == VaultFileLifecycleState.QUARANTINED.name }
+            val allDbIds = allEntities.map { it.id }.toSet()
 
-            val totalEncryptedItems = activeEntities.size
+            // Index actual encrypted payload files across vault/ (including vault/temp/, trash/, quarantine/, and legacy subdirs)
+            val payloadFilesById = mutableMapOf<String, File>()
+            val diskActiveItemIds = mutableSetOf<String>()
+            if (vaultRoot.exists() && vaultRoot.isDirectory) {
+                vaultRoot.walkTopDown()
+                    .filter { it.isFile && it.name.endsWith(".enc") && !it.name.endsWith(".thumb.enc") }
+                    .forEach { file ->
+                        val itemId = file.name.removeSuffix(".enc")
+                        val parentName = file.parentFile?.name
+                        if (parentName != "thumbnails") {
+                            payloadFilesById.putIfAbsent(itemId, file)
+                            if (parentName != "trash" && parentName != "quarantine") {
+                                diskActiveItemIds.add(itemId)
+                            }
+                        }
+                    }
+            }
+
+            val unindexedDiskActiveCount = diskActiveItemIds.count { it !in allDbIds }
+            val totalEncryptedItems = activeEntities.size + unindexedDiskActiveCount
             val totalMetadataRecords = allEntities.size
-
-            val totalEncryptedStorageSize = getDirectorySizeBytes("images") +
-                    getDirectorySizeBytes("videos") +
-                    getDirectorySizeBytes("documents") +
-                    getDirectorySizeBytes("passwords") +
-                    getDirectorySizeBytes("notes") +
-                    getDirectorySizeBytes("emails")
 
             val trashSize = getDirectorySizeBytes("trash")
             val quarantineSize = getDirectorySizeBytes("quarantine")
             val tempUsage = getDirectorySizeBytes("temp")
-            val cacheUsage = getCacheDirectorySizeBytes()
+            val thumbnailsSize = getDirectorySizeBytes("thumbnails")
+            val vaultFilesTotalSize = sumDirectoryFiles(vaultRoot)
 
-            val availableSpace = context.filesDir.freeSpace
+            val unbackedDbSizeBytes = allEntities.sumOf { entity ->
+                if (payloadFilesById.containsKey(entity.id)) 0L else entity.sizeBytes.coerceAtLeast(0L)
+            }
+            val totalEncryptedStorageSize = vaultFilesTotalSize + unbackedDbSizeBytes
+
+            // Per-category totals taken strictly from each item's DB category column (not folder names)
+            val categoryTotals = mutableMapOf<String, Long>()
+            activeEntities.forEach { entity ->
+                val itemBytes = payloadFilesById[entity.id]?.length() ?: entity.sizeBytes.coerceAtLeast(0L)
+                categoryTotals[entity.category] = (categoryTotals[entity.category] ?: 0L) + itemBytes
+            }
+
+            val thumbnailTempSize = sumDirectoryFiles(File(context.cacheDir, ThumbnailServiceImpl.THUMBNAIL_TEMP_DIR_NAME))
+            val previewTempSize = sumDirectoryFiles(File(context.cacheDir, DocumentPreviewTempManager.PREVIEW_TEMP_DIR_NAME))
+            val exportCacheSize = sumDirectoryFiles(File(context.cacheDir, "vault_exports"))
+            val cacheUsage = thumbnailTempSize + previewTempSize + exportCacheSize
+
+            val (availableSpace, totalDeviceSpace) = try {
+                val statFs = StatFs(context.filesDir.absolutePath)
+                if (statFs.totalBytes > 0L) {
+                    statFs.availableBytes to statFs.totalBytes
+                } else {
+                    context.filesDir.freeSpace to context.filesDir.totalSpace
+                }
+            } catch (_: Exception) {
+                context.filesDir.freeSpace to context.filesDir.totalSpace
+            }
             val estimatedCapacity = availableSpace
 
             val corruptedItemsCount = quarantinedEntities.size
@@ -89,7 +124,11 @@ class StorageHealthServiceImpl(
                     estimatedRemainingVaultCapacityBytes = estimatedCapacity,
                     integrityFailuresCount = integrityFailuresCount,
                     corruptedItemsCount = corruptedItemsCount,
-                    healthStatus = status
+                    healthStatus = status,
+                    totalDeviceStorageBytes = totalDeviceSpace,
+                    thumbnailTempSizeBytes = thumbnailTempSize,
+                    thumbnailsStorageSizeBytes = thumbnailsSize,
+                    categoryStorageBytes = categoryTotals
                 )
             )
         } catch (e: StartupRecoveryBlockedException) {

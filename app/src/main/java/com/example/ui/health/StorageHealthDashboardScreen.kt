@@ -68,8 +68,41 @@ fun StorageHealthDashboardScreen(
                     status = metrics.healthStatus,
                     totalItems = metrics.totalEncryptedItems,
                     totalBytes = metrics.totalEncryptedStorageSizeBytes,
-                    freeBytes = metrics.availableDeviceStorageBytes
+                    freeBytes = metrics.availableDeviceStorageBytes,
+                    totalDeviceBytes = metrics.totalDeviceStorageBytes
                 )
+
+                Text("Vault & Cache Locations", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f))
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        DiagnosticMetricRow(
+                            label = "Encrypted Payloads (vault/temp)",
+                            value = formatBytes(metrics.temporaryStorageUsageBytes)
+                        )
+                        DiagnosticMetricRow(
+                            label = "Encrypted Thumbnails (vault/thumbnails)",
+                            value = formatBytes(metrics.thumbnailsStorageSizeBytes)
+                        )
+                        DiagnosticMetricRow(
+                            label = "Thumbnail Temp Cache (thumbnail_temp)",
+                            value = formatBytes(metrics.thumbnailTempSizeBytes)
+                        )
+                        DiagnosticMetricRow(
+                            label = "Total Cache & Preview Temp",
+                            value = formatBytes(metrics.cacheUsageBytes)
+                        )
+                        DiagnosticMetricRow(
+                            label = "Device Storage (Available / Total)",
+                            value = "${formatBytes(metrics.availableDeviceStorageBytes)} / ${formatBytes(metrics.totalDeviceStorageBytes)}"
+                        )
+                    }
+                }
             } ?: Box(
                 modifier = Modifier.fillMaxWidth().height(120.dp),
                 contentAlignment = Alignment.Center
@@ -91,7 +124,7 @@ fun StorageHealthDashboardScreen(
                         breakdown.forEach { (catName, stats) ->
                             if (stats.itemCount > 0 || catName == "TRASH") {
                                 CategoryBreakdownRow(
-                                    name = catName.lowercase().capitalize(),
+                                    name = catName.lowercase().replaceFirstChar { it.uppercase() },
                                     count = stats.itemCount,
                                     bytes = stats.totalSizeBytes
                                 )
@@ -227,7 +260,8 @@ fun StorageHealthVisualCard(
     status: StorageHealthStatus,
     totalItems: Int,
     totalBytes: Long,
-    freeBytes: Long
+    freeBytes: Long,
+    totalDeviceBytes: Long = 0L
 ) {
     val statusColor = when (status) {
         StorageHealthStatus.EXCELLENT -> Color(0xFF4CAF50)
@@ -260,11 +294,11 @@ fun StorageHealthVisualCard(
 
             val formattedSize = formatBytes(totalBytes)
             val formattedFree = formatBytes(freeBytes)
+            val capacityDenominator = if (totalDeviceBytes > 0L) totalDeviceBytes else (totalBytes + freeBytes)
 
             LinearProgressIndicator(
                 progress = {
-                    val total = totalBytes + freeBytes
-                    if (total > 0L) totalBytes.toFloat() / total.toFloat() else 0f
+                    if (capacityDenominator > 0L) (totalBytes.toFloat() / capacityDenominator.toFloat()).coerceIn(0f, 1f) else 0f
                 },
                 modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
                 color = statusColor,
@@ -276,7 +310,7 @@ fun StorageHealthVisualCard(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text("Total Indexed: $totalItems items", style = MaterialTheme.typography.bodySmall)
-                Text("Storage Used: $formattedSize ($formattedFree Free)", style = MaterialTheme.typography.bodySmall)
+                Text("Vault: $formattedSize ($formattedFree Free)", style = MaterialTheme.typography.bodySmall)
             }
         }
     }

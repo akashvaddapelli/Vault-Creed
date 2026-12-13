@@ -257,7 +257,7 @@ class VideoVaultViewModel(
                 resolutionBreakdown = resMap,
                 codecBreakdown = codecMap,
                 collectionsCount = colMap,
-                averageResolution = if (resMap.isNotEmpty()) resMap.maxByOrNull { it.value }?.key ?: "1080p" else "1080p",
+                averageResolution = if (resMap.isNotEmpty()) resMap.maxByOrNull { it.value }?.key ?: "N/A" else "N/A",
                 averageDurationSecs = avgDuration,
                 largestVideoName = maxVideo?.metadata?.displayName ?: "N/A",
                 largestVideoSize = maxVideo?.metadata?.sizeBytes ?: 0L

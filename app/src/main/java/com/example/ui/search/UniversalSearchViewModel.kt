@@ -240,12 +240,16 @@ class UniversalSearchViewModel(
                         return@combine emptyMap()
                     }
 
-                    // Log search activity if query is non-empty and authorized
+                    // Log search activity if query is non-empty and authorized (never log raw query text)
                     if (query.isNotBlank()) {
+                        val categoryLabel = filters.selectedCategory?.name ?: "ALL"
+                        val queryLength = query.length
+                        val resultCount = sortedList.size
                         auditLogService?.logEvent(
                             eventType = AuditEventType.SEARCH_PERFORMED,
-                            description = "Universal Search for: \"$query\" returned ${sortedList.size} results",
-                            severity = AuditLogSeverity.INFO
+                            description = "Universal Search performed (screen=UNIVERSAL_SEARCH, category=$categoryLabel, queryLength=$queryLength, resultCount=$resultCount)",
+                            severity = AuditLogSeverity.INFO,
+                            metadataJson = "{\"screen\":\"UNIVERSAL_SEARCH\",\"category\":\"$categoryLabel\",\"queryLength\":$queryLength,\"resultCount\":$resultCount}"
                         )
                     }
 

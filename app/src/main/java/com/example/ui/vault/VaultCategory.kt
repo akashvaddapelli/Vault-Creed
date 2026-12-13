@@ -14,14 +14,18 @@ data class VaultCategoryItem(
     val testTag: String
 ) {
     companion object {
-        fun getAllCategories(): List<VaultCategoryItem> {
+        private fun formatCount(count: Int, singular: String, plural: String): String {
+            return if (count == 1) "$count $singular" else "$count $plural"
+        }
+
+        fun getAllCategories(counts: Map<VaultCategoryType, Int> = emptyMap()): List<VaultCategoryItem> {
             return listOf(
                 VaultCategoryItem(
                     type = VaultCategoryType.IMAGES,
                     title = "Images",
                     subtitle = "Photos & Visual media",
                     icon = Icons.Default.Image,
-                    itemCountText = "0 items",
+                    itemCountText = formatCount(counts[VaultCategoryType.IMAGES] ?: 0, "item", "items"),
                     testTag = "vault_category_images"
                 ),
                 VaultCategoryItem(
@@ -29,7 +33,7 @@ data class VaultCategoryItem(
                     title = "Videos",
                     subtitle = "Recorded clips & movies",
                     icon = Icons.Default.Videocam,
-                    itemCountText = "0 items",
+                    itemCountText = formatCount(counts[VaultCategoryType.VIDEOS] ?: 0, "item", "items"),
                     testTag = "vault_category_videos"
                 ),
                 VaultCategoryItem(
@@ -37,7 +41,7 @@ data class VaultCategoryItem(
                     title = "Documents",
                     subtitle = "PDFs, Text & Spreadsheets",
                     icon = Icons.Default.Description,
-                    itemCountText = "0 items",
+                    itemCountText = formatCount(counts[VaultCategoryType.DOCUMENTS] ?: 0, "item", "items"),
                     testTag = "vault_category_documents"
                 ),
                 VaultCategoryItem(
@@ -45,7 +49,7 @@ data class VaultCategoryItem(
                     title = "Passwords",
                     subtitle = "Credentials & Login keys",
                     icon = Icons.Default.VpnKey,
-                    itemCountText = "0 entries",
+                    itemCountText = formatCount(counts[VaultCategoryType.PASSWORDS] ?: 0, "entry", "entries"),
                     testTag = "vault_category_passwords"
                 ),
                 VaultCategoryItem(
@@ -53,7 +57,7 @@ data class VaultCategoryItem(
                     title = "Notes",
                     subtitle = "Encrypted personal notes",
                     icon = Icons.Default.StickyNote2,
-                    itemCountText = "0 notes",
+                    itemCountText = formatCount(counts[VaultCategoryType.NOTES] ?: 0, "note", "notes"),
                     testTag = "vault_category_notes"
                 ),
                 VaultCategoryItem(
@@ -61,7 +65,7 @@ data class VaultCategoryItem(
                     title = "Emails",
                     subtitle = "Protected communication archives",
                     icon = Icons.Default.Email,
-                    itemCountText = "0 threads",
+                    itemCountText = formatCount(counts[VaultCategoryType.EMAILS] ?: 0, "thread", "threads"),
                     testTag = "vault_category_emails"
                 ),
                 VaultCategoryItem(
@@ -69,7 +73,7 @@ data class VaultCategoryItem(
                     title = "Favorites",
                     subtitle = "Starred secure items",
                     icon = Icons.Default.Star,
-                    itemCountText = "0 starred",
+                    itemCountText = "${counts[VaultCategoryType.FAVORITES] ?: 0} starred",
                     testTag = "vault_category_favorites"
                 ),
                 VaultCategoryItem(
@@ -77,7 +81,7 @@ data class VaultCategoryItem(
                     title = "Recent",
                     subtitle = "Recently accessed vault items",
                     icon = Icons.Default.History,
-                    itemCountText = "0 recent",
+                    itemCountText = "${counts[VaultCategoryType.RECENT] ?: 0} recent",
                     testTag = "vault_category_recent"
                 )
             )

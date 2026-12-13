@@ -588,6 +588,7 @@ fun VideoVaultScreen(
             storageService = viewModel.storageService,
             encryptionService = viewModel.encryptionService,
             auditLogService = viewModel.auditLogService,
+            sessionManager = viewModel.sessionManager,
             onClose = { viewModel.closeVideoPlayer() },
             onExportRequested = { viewModel.exportVideo(context, payload) },
             onRegisterPlayerCleanup = { cleanup -> viewModel.registerActivePlayerCleanup(cleanup) }

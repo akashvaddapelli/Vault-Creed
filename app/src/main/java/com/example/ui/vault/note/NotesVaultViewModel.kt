@@ -17,6 +17,7 @@ import com.example.data.storage.model.AuditEventType
 import com.example.data.storage.model.AuditLogSeverity
 import com.example.data.vault.note.NoteImportService
 import com.example.data.vault.note.NoteImportServiceImpl
+import com.example.data.vault.note.ReadingTimeCalculator
 import com.example.data.vault.note.model.NoteContentPayload
 import com.example.data.vault.note.model.NoteVersion
 import com.example.security.SessionManager
@@ -94,18 +95,24 @@ class NotesVaultViewModel(
     private val _isLoading = MutableStateFlow(false)
     val isLoading = _isLoading.asStateFlow()
 
+    private val _noteWordCounts = MutableStateFlow<Map<String, Int>>(emptyMap())
+    val noteWordCounts: StateFlow<Map<String, Int>> = _noteWordCounts.asStateFlow()
+
     private var noteLoadJob: Job? = null
     @Volatile
     private var activeNoteGeneration: Long = 0L
 
     // Observed items from metadata index layer
     val notes: StateFlow<List<BaseVaultItem>> = combine(
-        storageRepository.observeItemsByCategory(VaultCategoryType.NOTES),
+        combine(
+            storageRepository.observeItemsByCategory(VaultCategoryType.NOTES),
+            _noteWordCounts
+        ) { rawItems, wordCounts -> rawItems to wordCounts },
         _searchQuery,
         _sortOption,
         _filterOption,
         _isTrashMode
-    ) { rawItems, query, sort, filter, isTrash ->
+    ) { (rawItems, wordCounts), query, sort, filter, isTrash ->
         val statusFilter = if (isTrash) VaultItemStatus.TRASHED else VaultItemStatus.ACTIVE
         var filtered = rawItems.filter { it.status == statusFilter }
 
@@ -124,18 +131,20 @@ class NotesVaultViewModel(
             NoteFilterOption.LARGER_NOTES -> filtered.filter { it.sizeBytes > 5120 } // > 5 KB
         }
 
-        // Apply Sorting
-        filtered = when (sort) {
-            NoteSortOption.NEWEST -> filtered.sortedByDescending { it.modifiedAt }
-            NoteSortOption.OLDEST -> filtered.sortedBy { it.modifiedAt }
-            NoteSortOption.TITLE_AZ -> filtered.sortedBy { it.title.lowercase() }
-            NoteSortOption.TITLE_ZA -> filtered.sortedByDescending { it.title.lowercase() }
-            NoteSortOption.SIZE -> filtered.sortedByDescending { it.sizeBytes }
-            NoteSortOption.READING_TIME -> filtered.sortedWith(compareByDescending { it.id }) // Fallback / mock sort
+        // Apply Sorting while keeping pinned notes first
+        val baseComparator: Comparator<BaseVaultItem> = when (sort) {
+            NoteSortOption.NEWEST -> compareByDescending { it.modifiedAt }
+            NoteSortOption.OLDEST -> compareBy { it.modifiedAt }
+            NoteSortOption.TITLE_AZ -> compareBy { it.title.lowercase() }
+            NoteSortOption.TITLE_ZA -> compareByDescending { it.title.lowercase() }
+            NoteSortOption.SIZE -> compareByDescending { it.sizeBytes }
+            NoteSortOption.READING_TIME -> compareByDescending<BaseVaultItem> { wordCounts[it.id] ?: 0 }
+                .thenByDescending { it.sizeBytes }
         }
 
-        // Always put pinned first
-        filtered.sortedWith(compareByDescending<BaseVaultItem> { it.isPinned }.thenByDescending { it.modifiedAt })
+        filtered.sortedWith(
+            compareByDescending<BaseVaultItem> { it.isPinned }.then(baseComparator)
+        )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     init {
@@ -151,6 +160,23 @@ class NotesVaultViewModel(
                     }
                 }
                 .launchIn(viewModelScope)
+        }
+
+        viewModelScope.launch(Dispatchers.IO) {
+            storageRepository.observeItemsByCategory(VaultCategoryType.NOTES).collect { items ->
+                val counts = mutableMapOf<String, Int>()
+                items.forEach { item ->
+                    val payload = storageRepository.getItemPayload(item.id).getOrNull() as? VaultItemPayload.Note
+                    val words = when {
+                        payload == null -> 0
+                        payload.wordCount > 0 -> payload.wordCount
+                        payload.characterCount > 0 -> maxOf(1, payload.characterCount / 5)
+                        else -> 0
+                    }
+                    counts[item.id] = words
+                }
+                _noteWordCounts.value = counts
+            }
         }
 
         // Trigger automated statistics update whenever notes list refreshes
@@ -175,6 +201,24 @@ class NotesVaultViewModel(
 
     fun setTrashMode(enabled: Boolean) {
         _isTrashMode.value = enabled
+    }
+
+    fun startNewNote() {
+        if (sessionManager != null && (!sessionManager.isApplicationSessionActive.value || !sessionManager.isVaultSessionActive.value)) {
+            purgeSessionMemory()
+            return
+        }
+        activeNoteGeneration++
+        noteLoadJob?.cancel()
+        noteLoadJob = null
+        _selectedNoteId.value = null
+        _isLoading.value = false
+        _activeNoteContent.value = NoteContentPayload(
+            markdownContent = "",
+            plainTextContent = "",
+            wordCount = 0,
+            readingTimeEstimate = ReadingTimeCalculator.formatReadingTime(0)
+        )
     }
 
     // Ephemeral Decryption of Selected Note Content
@@ -474,10 +518,13 @@ class NotesVaultViewModel(
                     val payload = payloadResult.getOrThrow() as? VaultItemPayload.Note
                     if (payload != null) {
                         totalChars += payload.characterCount
-                        // Approximate words: chars / 6
-                        val words = payload.characterCount / 6
+                        val words = when {
+                            payload.wordCount > 0 -> payload.wordCount
+                            payload.characterCount > 0 -> maxOf(1, payload.characterCount / 5)
+                            else -> 0
+                        }
                         totalWords += words
-                        totalReadingTime += maxOf(1, words / 200)
+                        totalReadingTime += ReadingTimeCalculator.readingTimeMinutes(words)
                     }
                 }
             }

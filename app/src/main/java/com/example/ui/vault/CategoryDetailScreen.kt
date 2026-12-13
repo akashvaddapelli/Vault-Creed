@@ -1,18 +1,13 @@
 package com.example.ui.vault
 
 import androidx.compose.foundation.background
-import com.example.data.SecurityPreferences
-import com.example.data.model.VaultCategoryType
-import com.example.security.EnforceSecureWindowFlag
-import com.example.security.SessionManager
-import com.example.security.refreshVaultSessionOnInteraction
-import com.example.ui.vault.document.DocumentPreviewTempManager
-import com.example.ui.vault.image.ImageGalleryScreen
-import com.example.ui.vault.image.ImageGalleryViewModel
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -23,12 +18,28 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.data.SecurityPreferences
+import com.example.data.model.VaultCategoryType
+import com.example.data.model.VaultItemStatus
+import com.example.data.storage.db.VaultDao
+import com.example.data.storage.db.VaultDatabase
+import com.example.data.storage.db.VaultItemEntity
+import com.example.security.EnforceSecureWindowFlag
+import com.example.security.SessionManager
+import com.example.security.refreshVaultSessionOnInteraction
+import com.example.ui.health.formatBytes
+import com.example.ui.vault.document.DocumentPreviewTempManager
+import com.example.ui.vault.image.ImageGalleryScreen
+import com.example.ui.vault.image.ImageGalleryViewModel
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.collectLatest
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -37,7 +48,11 @@ fun CategoryDetailScreen(
     onBackClicked: () -> Unit,
     onAuthRequired: () -> Unit = onBackClicked,
     sessionManagerOverride: SessionManager? = null,
-    securityPreferencesOverride: SecurityPreferences? = null
+    securityPreferencesOverride: SecurityPreferences? = null,
+    onNavigateToCategory: (VaultCategoryType) -> Unit = {},
+    startNewNote: Boolean = false,
+    onConsumedStartNewNote: () -> Unit = {},
+    vaultDaoOverride: VaultDao? = null
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -124,7 +139,9 @@ fun CategoryDetailScreen(
                 )
                 com.example.ui.vault.note.NotesVaultScreen(
                     viewModel = notesVaultViewModel,
-                    onBackClicked = onBackClicked
+                    onBackClicked = onBackClicked,
+                    startWithNewNote = startNewNote,
+                    onConsumedStartWithNewNote = onConsumedStartNewNote
                 )
             }
             VaultCategoryType.EMAILS -> {
@@ -163,19 +180,33 @@ fun CategoryDetailScreen(
                     onBackClicked = onBackClicked
                 )
             }
-            else -> {
+            VaultCategoryType.FAVORITES,
+            VaultCategoryType.RECENT -> {
                 val categoryItem = remember(categoryType) {
                     VaultCategoryItem.getAllCategories().firstOrNull { it.type == categoryType }
                         ?: VaultCategoryItem.getAllCategories().first()
                 }
-
-                val snackbarHostState = remember { SnackbarHostState() }
-                var uploadNotice by remember { mutableStateOf<String?>(null) }
-
-                LaunchedEffect(uploadNotice) {
-                    uploadNotice?.let {
-                        snackbarHostState.showSnackbar(it)
-                        uploadNotice = null
+                val resolvedVaultDao = remember(context, vaultDaoOverride) {
+                    vaultDaoOverride ?: runCatching {
+                        VaultDatabase.liveVaultDao(context.applicationContext)
+                    }.getOrNull()
+                }
+                var activeItems by remember { mutableStateOf<List<VaultItemEntity>>(emptyList()) }
+                LaunchedEffect(resolvedVaultDao) {
+                    val dao = resolvedVaultDao ?: return@LaunchedEffect
+                    runCatching {
+                        dao.getItemsByStatus(VaultItemStatus.ACTIVE.name)
+                            .catch { emit(emptyList()) }
+                            .collectLatest { activeItems = it }
+                    }
+                }
+                val matchingItems = remember(activeItems, categoryType) {
+                    if (categoryType == VaultCategoryType.FAVORITES) {
+                        activeItems.filter { it.isFavorite }
+                    } else {
+                        activeItems
+                            .sortedByDescending { maxOf(it.lastOpenedAt ?: 0L, it.modifiedAt, it.createdAt) }
+                            .take(10)
                     }
                 }
 
@@ -205,46 +236,26 @@ fun CategoryDetailScreen(
                                     modifier = Modifier.testTag("category_detail_back_button")
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Default.ArrowBack,
+                                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                                         contentDescription = "Back to Vault Home"
                                     )
                                 }
                             }
                         )
-                    },
-                    floatingActionButton = {
-                        FloatingActionButton(
-                            onClick = {
-                                uploadNotice = "${categoryItem.title} import feature is in placeholder mode."
-                            },
-                            modifier = Modifier.testTag("category_add_fab"),
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Add,
-                                contentDescription = "Add ${categoryItem.title}"
-                            )
-                        }
-                    },
-                    snackbarHost = { SnackbarHost(hostState = snackbarHostState) }
+                    }
                 ) { innerPadding ->
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(innerPadding)
-                            .padding(24.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.SpaceBetween
-                    ) {
+                    if (matchingItems.isEmpty()) {
                         Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(innerPadding)
+                                .padding(24.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier.padding(top = 24.dp)
+                            verticalArrangement = Arrangement.Center
                         ) {
-                            // Empty State Illustration Icon Container
                             Box(
                                 modifier = Modifier
-                                    .size(96.dp)
+                                    .size(88.dp)
                                     .clip(CircleShape)
                                     .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)),
                                 contentAlignment = Alignment.Center
@@ -253,76 +264,127 @@ fun CategoryDetailScreen(
                                     imageVector = categoryItem.icon,
                                     contentDescription = categoryItem.title,
                                     tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.8f),
-                                    modifier = Modifier.size(48.dp)
+                                    modifier = Modifier.size(44.dp)
                                 )
                             }
-
-                            Spacer(modifier = Modifier.height(20.dp))
-
+                            Spacer(modifier = Modifier.height(16.dp))
                             Text(
-                                text = "No ${categoryItem.title} Stored",
-                                style = MaterialTheme.typography.headlineSmall.copy(
-                                    fontWeight = FontWeight.Bold
-                                ),
+                                text = if (categoryType == VaultCategoryType.FAVORITES) {
+                                    "No Favorite Items Yet"
+                                } else {
+                                    "No Recent Items Yet"
+                                },
+                                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
                                 color = MaterialTheme.colorScheme.onBackground
                             )
-
                             Spacer(modifier = Modifier.height(8.dp))
-
                             Text(
-                                text = "Your encrypted ${categoryItem.title.lowercase()} container is currently empty.",
+                                text = if (categoryType == VaultCategoryType.FAVORITES) {
+                                    "Star items inside any vault category to see them here."
+                                } else {
+                                    "Items you add or open in your vault will appear here."
+                                },
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center
                             )
-
-                            Spacer(modifier = Modifier.height(28.dp))
-
-                            // Future Upload Placeholder Banner
-                            Surface(
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(16.dp),
-                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f),
-                                border = androidx.compose.foundation.BorderStroke(
-                                    1.dp,
-                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)
-                                )
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(16.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                        }
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(innerPadding),
+                            contentPadding = PaddingValues(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            items(matchingItems, key = { it.id }) { entity ->
+                                val itemCategory = runCatching { VaultCategoryType.valueOf(entity.category) }
+                                    .getOrDefault(VaultCategoryType.CUSTOM)
+                                ElevatedCard(
+                                    onClick = { onNavigateToCategory(itemCategory) },
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Default.UploadFile,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(28.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(12.dp))
-                                    Column {
-                                        Text(
-                                            text = "Future Upload Pipeline Placeholder",
-                                            style = MaterialTheme.typography.labelLarge.copy(
-                                                fontWeight = FontWeight.Bold
-                                            ),
-                                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(14.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = if (categoryType == VaultCategoryType.FAVORITES) {
+                                                Icons.Default.Star
+                                            } else {
+                                                Icons.Default.History
+                                            },
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(20.dp)
                                         )
-                                        Spacer(modifier = Modifier.height(2.dp))
-                                        Text(
-                                            text = "Files added here will be protected using AES-256 hardware-backed encryption.",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                                        Spacer(modifier = Modifier.width(12.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = entity.title.ifBlank { entity.displayName },
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = "${itemCategory.name.lowercase().replaceFirstChar { it.uppercase() }} • ${formatBytes(entity.sizeBytes)}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Icon(
+                                            imageVector = Icons.Default.ChevronRight,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
                                 }
                             }
                         }
-
-                        // Bottom Info Label
+                    }
+                }
+            }
+            else -> {
+                Scaffold(
+                    topBar = {
+                        TopAppBar(
+                            title = {
+                                Text(
+                                    text = categoryType.name.lowercase().replaceFirstChar { it.uppercase() },
+                                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
+                                )
+                            },
+                            navigationIcon = {
+                                IconButton(
+                                    onClick = onBackClicked,
+                                    modifier = Modifier.testTag("category_detail_back_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                        contentDescription = "Back to Vault Home"
+                                    )
+                                }
+                            }
+                        )
+                    }
+                ) { innerPadding ->
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(innerPadding)
+                            .padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
                         Text(
-                            text = "Level 2 Protected Vault Container • Requires PIN for Access",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.outline
+                            text = "Use the Images, Videos, Documents, Passwords, Notes, or Emails modules to manage encrypted items.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
                         )
                     }
                 }

@@ -3,6 +3,8 @@ package com.example.data
 import android.content.Context
 import android.content.SharedPreferences
 import com.example.security.KeystoreHelper
+import com.example.security.PinHasher
+import com.example.security.RecoveryCodeManager
 
 /**
  * Manages encrypted persistent storage for onboarding state and security metadata using Android Keystore.
@@ -12,6 +14,10 @@ class SecurityPreferences internal constructor(
     private val encryptor: (String) -> String = { KeystoreHelper.encrypt(it) },
     private val decryptor: (String) -> KeystoreHelper.DecryptionResult = { KeystoreHelper.decrypt(it) }
 ) {
+
+    init {
+        migrateLegacyRecoveryCodes()
+    }
 
     constructor(context: Context) : this(
         prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -75,20 +81,105 @@ class SecurityPreferences internal constructor(
         return elapsed in 0 until LOCKOUT_DURATION_MS
     }
 
-    fun saveRecoveryCodes(codes: List<String>) {
-        val joined = codes.joinToString(",")
-        val encrypted = encryptor(joined)
-        prefs.edit().putString(KEY_RECOVERY_CODES_ENC, encrypted).apply()
+    /**
+     * Converts any existing plain recovery codes saved under the legacy key
+     * to salted PBKDF2 hashes and deletes the plaintext record.
+     */
+    fun migrateLegacyRecoveryCodes() {
+        val legacyEncrypted = prefs.getString(KEY_RECOVERY_CODES_ENC, null)
+        if (!legacyEncrypted.isNullOrBlank()) {
+            val decryptedResult = decryptor(legacyEncrypted)
+            if (decryptedResult is KeystoreHelper.DecryptionResult.Success) {
+                val plainText = decryptedResult.plaintext
+                if (plainText.isNotBlank()) {
+                    val plainCodes = plainText.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+                    if (plainCodes.isNotEmpty()) {
+                        val alreadyHashed = plainCodes.all { it.contains(":") }
+                        if (!alreadyHashed) {
+                            val hashes = plainCodes.map { plainCode ->
+                                val clean = RecoveryCodeManager.normalizeCode(plainCode)
+                                val salt = PinHasher.generateSalt()
+                                val hash = PinHasher.hashPin(clean, salt)
+                                "$salt:$hash"
+                            }
+                            val joinedHashes = hashes.joinToString(";")
+                            val encryptedHashes = encryptor(joinedHashes)
+                            prefs.edit()
+                                .putString(KEY_RECOVERY_CODE_HASHES_ENC, encryptedHashes)
+                                .remove(KEY_RECOVERY_CODES_ENC)
+                                .apply()
+                            return
+                        }
+                    }
+                }
+            }
+            prefs.edit().remove(KEY_RECOVERY_CODES_ENC).apply()
+        }
     }
 
-    fun getRecoveryCodes(): List<String> {
-        val encrypted = prefs.getString(KEY_RECOVERY_CODES_ENC, "") ?: ""
+    /**
+     * Stores recovery codes as salted PBKDF2 hashes only. Never stores plain codes.
+     */
+    fun saveRecoveryCodes(codes: List<String>) {
+        val hashes = codes.map { code ->
+            val clean = RecoveryCodeManager.normalizeCode(code)
+            val salt = PinHasher.generateSalt()
+            val hash = PinHasher.hashPin(clean, salt)
+            "$salt:$hash"
+        }
+        saveRecoveryCodeHashes(hashes)
+        prefs.edit().remove(KEY_RECOVERY_CODES_ENC).apply()
+    }
+
+    fun saveRecoveryCodeHashes(hashes: List<String>) {
+        val joined = hashes.joinToString(";")
+        val encrypted = encryptor(joined)
+        prefs.edit()
+            .putString(KEY_RECOVERY_CODE_HASHES_ENC, encrypted)
+            .remove(KEY_RECOVERY_CODES_ENC)
+            .apply()
+    }
+
+    fun getHashedRecoveryCodes(): List<String> {
+        val encrypted = prefs.getString(KEY_RECOVERY_CODE_HASHES_ENC, "") ?: ""
+        if (encrypted.isBlank()) return emptyList()
         return when (val result = decryptor(encrypted)) {
             is KeystoreHelper.DecryptionResult.Success -> {
-                if (result.plaintext.isEmpty()) emptyList() else result.plaintext.split(",")
+                if (result.plaintext.isBlank()) emptyList()
+                else result.plaintext.split(";").map { it.trim() }.filter { it.isNotEmpty() }
             }
             is KeystoreHelper.DecryptionResult.Failure -> emptyList()
         }
+    }
+
+    /**
+     * Verifies an entered recovery code against stored PBKDF2 hashes.
+     * If valid, the matching hash is consumed (deleted) immediately so it cannot be used again.
+     */
+    fun verifyAndConsumeRecoveryCode(code: String): Boolean {
+        val clean = RecoveryCodeManager.normalizeCode(code)
+        if (clean.isBlank()) return false
+        val currentHashes = getHashedRecoveryCodes().toMutableList()
+        val iterator = currentHashes.iterator()
+        while (iterator.hasNext()) {
+            val entry = iterator.next()
+            val parts = entry.split(":")
+            if (parts.size == 2) {
+                val salt = parts[0]
+                val hash = parts[1]
+                if (PinHasher.verifyPin(clean, salt, hash)) {
+                    iterator.remove()
+                    saveRecoveryCodeHashes(currentHashes)
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    fun getRecoveryCodes(): List<String> {
+        // Plaintext recovery codes are deprecated and strictly never stored or returned.
+        return emptyList()
     }
 
     var autoLockTimeoutSeconds: Int
@@ -153,6 +244,7 @@ class SecurityPreferences internal constructor(
         private const val KEY_TOTP_SECRET_ENC = "totp_secret_enc"
         private const val KEY_TOTP_VERIFIED = "totp_verified"
         private const val KEY_RECOVERY_CODES_ENC = "recovery_codes_enc"
+        private const val KEY_RECOVERY_CODE_HASHES_ENC = "recovery_code_hashes_enc"
         private const val KEY_LAST_FAILED_ATTEMPT = "last_failed_attempt"
         private const val KEY_AUTO_LOCK_TIMEOUT = "auto_lock_timeout"
         private const val KEY_SESSION_TIMEOUT = "session_timeout"

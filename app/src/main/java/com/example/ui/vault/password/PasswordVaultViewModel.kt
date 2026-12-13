@@ -40,7 +40,9 @@ import com.example.data.vault.password.PasswordHealthEvaluator
 import com.example.data.vault.password.PasswordHealthReport
 import com.example.data.vault.password.PasswordHistoryEntry
 import com.example.data.vault.password.PasswordHistoryManager
+import com.example.data.vault.password.PasswordStrengthEvaluator
 import com.example.data.vault.password.WebsiteUrlValidator
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -96,7 +98,8 @@ class PasswordVaultViewModel(
     private val metadataService: MetadataServiceImpl,
     private val trashService: TrashService,
     private val auditLogService: AuditLogService,
-    private val exportService: ExportService
+    private val exportService: ExportService,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow<PasswordVaultUiState>(PasswordVaultUiState.Loading)
@@ -148,7 +151,7 @@ class PasswordVaultViewModel(
     }
 
     fun loadPasswords() {
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(ioDispatcher) {
             _uiState.value = PasswordVaultUiState.Loading
 
             val passwordsFlow: Flow<List<VaultItemPayload.Password>> = vaultDao
@@ -248,6 +251,15 @@ class PasswordVaultViewModel(
                     PasswordSortOption.RECENTLY_MODIFIED -> filteredList.sortedByDescending { it.metadata.modifiedAt }
                 }
 
+                if (query.isNotBlank()) {
+                    auditLogService.logEvent(
+                        eventType = AuditEventType.SEARCH_PERFORMED,
+                        description = "Password vault search performed (screen=PASSWORD_VAULT, category=${VaultCategoryType.PASSWORDS.name}, tab=${tab.name}, queryLength=${query.length}, resultCount=${sortedList.size})",
+                        severity = AuditLogSeverity.INFO,
+                        metadataJson = "{\"screen\":\"PASSWORD_VAULT\",\"category\":\"${VaultCategoryType.PASSWORDS.name}\",\"tab\":\"${tab.name}\",\"queryLength\":${query.length},\"resultCount\":${sortedList.size}}"
+                    )
+                }
+
                 PasswordVaultUiState.Success(
                     items = sortedList,
                     totalCount = currentTabList.size,
@@ -270,9 +282,6 @@ class PasswordVaultViewModel(
 
     fun setSearchQuery(query: String) {
         _searchQuery.value = query
-        if (query.isNotBlank()) {
-            auditLog(AuditEventType.SEARCH_PERFORMED, "Searched password vault metadata: $query")
-        }
     }
 
     fun setSortOption(sort: PasswordSortOption) {
@@ -425,7 +434,7 @@ class PasswordVaultViewModel(
         expiryIntervalDays: Long = 0L,
         changeReason: String = "Password Update"
     ) {
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(ioDispatcher) {
             val itemId = existingItemId ?: UUID.randomUUID().toString()
             val now = System.currentTimeMillis()
 
@@ -449,8 +458,10 @@ class PasswordVaultViewModel(
             }
 
             // 1. Encrypt plaintext password string
+            val strengthEval = PasswordStrengthEvaluator.evaluate(passwordText)
             val passwordBytes = passwordText.toByteArray(Charsets.UTF_8)
             val encryptResult = encryptionService.encrypt(passwordBytes)
+            passwordBytes.fill(0)
 
             encryptResult.onSuccess { encryptedBytes ->
                 // 2. Persist encrypted payload in storage engine
@@ -481,8 +492,8 @@ class PasswordVaultViewModel(
                         email = email,
                         encryptedPasswordRef = itemId,
                         recoveryEmail = recoveryEmail,
-                        passwordStrength = strengthLabel,
-                        strengthScorePlaceholder = 100,
+                        passwordStrength = strengthLabel.ifBlank { strengthEval.level.label },
+                        strengthScorePlaceholder = strengthEval.score,
                         passwordFingerprint = fingerprint,
                         categoryName = categoryName,
                         collectionsJson = collectionsJson,
@@ -583,7 +594,7 @@ class PasswordVaultViewModel(
     }
 
     private fun auditLog(eventType: AuditEventType, description: String) {
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(ioDispatcher) {
             auditLogService.logEvent(
                 eventType = eventType,
                 description = description,

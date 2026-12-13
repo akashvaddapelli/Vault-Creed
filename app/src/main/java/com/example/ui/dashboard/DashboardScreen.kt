@@ -28,6 +28,13 @@ data class DashboardItem(
     val testTag: String
 )
 
+data class DashboardOverviewSummary(
+    val storageSubtitle: String = "Checking storage...",
+    val favoritesCount: Int = 0,
+    val recentCount: Int = 0,
+    val totalVaultItems: Int = 0
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DashboardScreen(
@@ -38,28 +45,33 @@ fun DashboardScreen(
     onOpenRecentsSearch: () -> Unit = {},
     onOpenSettings: () -> Unit = {},
     onOpenAuditCenter: () -> Unit = {},
-    onOpenAiAssistant: () -> Unit = {}
+    onOpenAiAssistant: () -> Unit = {},
+    overviewSummary: DashboardOverviewSummary = DashboardOverviewSummary()
 ) {
-    val snackbarHostState = remember { SnackbarHostState() }
-    val coroutineScope = rememberCoroutineScope()
-
-    val dashboardItems = remember {
+    val dashboardItems = remember(overviewSummary) {
+        val vaultSubtitle = if (overviewSummary.totalVaultItems == 1) {
+            "1 encrypted item"
+        } else {
+            "${overviewSummary.totalVaultItems} encrypted items"
+        }
+        val favoritesSubtitle = if (overviewSummary.favoritesCount == 1) {
+            "1 starred item"
+        } else {
+            "${overviewSummary.favoritesCount} starred items"
+        }
+        val recentsSubtitle = if (overviewSummary.recentCount == 1) {
+            "1 recent item"
+        } else {
+            "${overviewSummary.recentCount} recent items"
+        }
         listOf(
-            DashboardItem("Vault", "Encrypted storage container", Icons.Default.Lock, "dashboard_vault_card"),
-            DashboardItem("Storage Used", "1.2 GB / 32 GB available", Icons.Default.PieChart, "dashboard_storage_card"),
-            DashboardItem("Favorites", "0 starred items", Icons.Default.Star, "dashboard_favorites_card"),
-            DashboardItem("Recent Files", "0 items accessed recently", Icons.Default.Schedule, "dashboard_recents_card"),
+            DashboardItem("Vault", vaultSubtitle, Icons.Default.Lock, "dashboard_vault_card"),
+            DashboardItem("Storage Used", overviewSummary.storageSubtitle, Icons.Default.PieChart, "dashboard_storage_card"),
+            DashboardItem("Favorites", favoritesSubtitle, Icons.Default.Star, "dashboard_favorites_card"),
+            DashboardItem("Recent Files", recentsSubtitle, Icons.Default.Schedule, "dashboard_recents_card"),
             DashboardItem("Settings", "App preferences & security", Icons.Default.Settings, "dashboard_settings_card"),
             DashboardItem("Audit Logs", "Examine security event logs", Icons.Default.Shield, "dashboard_audit_card")
         )
-    }
-
-    var placeholderNotice by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(placeholderNotice) {
-        placeholderNotice?.let {
-            snackbarHostState.showSnackbar(it)
-            placeholderNotice = null
-        }
     }
 
     Scaffold(
@@ -95,8 +107,7 @@ fun DashboardScreen(
                     }
                 }
             )
-        },
-        snackbarHost = { SnackbarHost(hostState = snackbarHostState) }
+        }
     ) { innerPadding ->
         Column(
             modifier = Modifier

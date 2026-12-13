@@ -27,15 +27,19 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.BaseVaultItem
+import com.example.data.vault.note.ReadingTimeCalculator
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NotesVaultScreen(
     viewModel: NotesVaultViewModel,
-    onBackClicked: () -> Unit
+    onBackClicked: () -> Unit,
+    startWithNewNote: Boolean = false,
+    onConsumedStartWithNewNote: () -> Unit = {}
 ) {
     val notes by viewModel.notes.collectAsState()
+    val noteWordCounts by viewModel.noteWordCounts.collectAsState()
     val searchQuery by viewModel.searchQuery.collectAsState()
     val sortOption by viewModel.sortOption.collectAsState()
     val filterOption by viewModel.filterOption.collectAsState()
@@ -45,6 +49,13 @@ fun NotesVaultScreen(
 
     val selectedNoteId by viewModel.selectedNoteId.collectAsState()
     val activeNoteContent by viewModel.activeNoteContent.collectAsState()
+
+    LaunchedEffect(startWithNewNote) {
+        if (startWithNewNote) {
+            viewModel.startNewNote()
+            onConsumedStartWithNewNote()
+        }
+    }
 
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
@@ -132,7 +143,7 @@ fun NotesVaultScreen(
 
                     // Create new note FAB
                     FloatingActionButton(
-                        onClick = { viewModel.selectNote(null) },
+                        onClick = { viewModel.startNewNote() },
                         containerColor = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.testTag("add_note_fab")
                     ) {
@@ -291,11 +302,12 @@ fun NotesVaultScreen(
                         .weight(1f)
                 ) {
                     items(notes, key = { it.id }) { note ->
+                        val words = noteWordCounts[note.id] ?: 0
                         NoteCard(
                             note = note,
-                            colorAccentHex = "#3B82F6", // Loaded from payload on decryption
-                            wordCount = 0, // Approx computed asynchronously or in card
-                            readingTime = "1 min read",
+                            colorAccentHex = "#3B82F6",
+                            wordCount = words,
+                            readingTime = ReadingTimeCalculator.formatReadingTime(words),
                             onClick = {
                                 if (isTrashMode) {
                                     noteToDelete = note

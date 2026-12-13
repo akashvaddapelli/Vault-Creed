@@ -26,6 +26,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import com.example.domain.PinValidator
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -289,8 +292,155 @@ fun VaultPinScreen(
                         )
                     }
                 }
+
+                Spacer(modifier = Modifier.height(4.dp))
+
+                TextButton(
+                    onClick = { viewModel.onForgotPinClicked() },
+                    modifier = Modifier.testTag("vault_forgot_pin_button")
+                ) {
+                    Text(
+                        text = "Forgot PIN?",
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
             }
         }
+        }
+    }
+
+    if (uiState.showForgotPinDialog) {
+        when (uiState.forgotPinStep) {
+            ForgotPinStep.ENTER_RECOVERY_CODE -> {
+                AlertDialog(
+                    onDismissRequest = { viewModel.onDismissForgotPinDialog() },
+                    title = {
+                        Text(
+                            text = "Reset Vault PIN",
+                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
+                        )
+                    },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Text(
+                                text = "Enter one of your single-use recovery codes to reset your Vault PIN.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+
+                            OutlinedTextField(
+                                value = uiState.recoveryCodeInput,
+                                onValueChange = { viewModel.onRecoveryCodeInputChanged(it) },
+                                label = { Text("Recovery Code") },
+                                placeholder = { Text("XXXX-XXXX-XXXX") },
+                                singleLine = true,
+                                isError = uiState.forgotPinError != null,
+                                supportingText = uiState.forgotPinError?.let { err ->
+                                    {
+                                        Text(
+                                            text = err,
+                                            color = MaterialTheme.colorScheme.error,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            modifier = Modifier.testTag("forgot_pin_error_text")
+                                        )
+                                    }
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("forgot_pin_recovery_code_input")
+                            )
+                        }
+                    },
+                    confirmButton = {
+                        Button(
+                            onClick = { viewModel.verifyRecoveryCodeForPinReset() },
+                            modifier = Modifier.testTag("forgot_pin_verify_code_button")
+                        ) {
+                            Text("Verify Code")
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(
+                            onClick = { viewModel.onDismissForgotPinDialog() },
+                            modifier = Modifier.testTag("forgot_pin_cancel_button")
+                        ) {
+                            Text("Cancel")
+                        }
+                    }
+                )
+            }
+            ForgotPinStep.SET_NEW_PIN -> {
+                AlertDialog(
+                    onDismissRequest = { viewModel.onDismissForgotPinDialog() },
+                    title = {
+                        Text(
+                            text = "Set New Vault PIN",
+                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
+                        )
+                    },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Text(
+                                text = "Enter a new 6 to 12 digit PIN for your Vault.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+
+                            OutlinedTextField(
+                                value = uiState.newPinInput,
+                                onValueChange = { viewModel.onNewPinInputChanged(it) },
+                                label = { Text("New PIN (6-12 digits)") },
+                                singleLine = true,
+                                visualTransformation = PasswordVisualTransformation(),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("forgot_pin_new_pin_input")
+                            )
+
+                            OutlinedTextField(
+                                value = uiState.confirmPinInput,
+                                onValueChange = { viewModel.onConfirmPinInputChanged(it) },
+                                label = { Text("Confirm New PIN") },
+                                singleLine = true,
+                                visualTransformation = PasswordVisualTransformation(),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                                isError = uiState.forgotPinError != null,
+                                supportingText = uiState.forgotPinError?.let { err ->
+                                    {
+                                        Text(
+                                            text = err,
+                                            color = MaterialTheme.colorScheme.error,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            modifier = Modifier.testTag("forgot_pin_error_text")
+                                        )
+                                    }
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("forgot_pin_confirm_pin_input")
+                            )
+                        }
+                    },
+                    confirmButton = {
+                        Button(
+                            onClick = { viewModel.submitNewPinFromRecovery(onSuccess = onSuccessUnlocked) },
+                            modifier = Modifier.testTag("forgot_pin_submit_new_pin_button")
+                        ) {
+                            Text("Set PIN & Unlock")
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(
+                            onClick = { viewModel.onDismissForgotPinDialog() },
+                            modifier = Modifier.testTag("forgot_pin_cancel_button")
+                        ) {
+                            Text("Cancel")
+                        }
+                    }
+                )
+            }
         }
     }
 }

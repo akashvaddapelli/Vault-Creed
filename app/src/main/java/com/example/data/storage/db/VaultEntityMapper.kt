@@ -28,6 +28,8 @@ object VaultEntityMapper {
                     put("height", payload.height)
                     put("orientationDegrees", payload.orientationDegrees)
                     put("mimeType", payload.mimeType)
+                    payload.isHdr?.let { put("isHdr", it) }
+                    payload.colorSpace?.let { put("colorSpace", it) }
                 }
                 is VaultItemPayload.Video -> {
                     put("durationMs", payload.durationMs)
@@ -61,6 +63,7 @@ object VaultEntityMapper {
                 is VaultItemPayload.Note -> {
                     put("encryptedContentRef", payload.encryptedContentRef)
                     put("characterCount", payload.characterCount)
+                    put("wordCount", payload.wordCount)
                 }
                 is VaultItemPayload.Email -> {
                     put("emailAddress", payload.emailAddress)
@@ -209,7 +212,9 @@ object VaultEntityMapper {
                 width = json.optInt("width", 0),
                 height = json.optInt("height", 0),
                 orientationDegrees = json.optInt("orientationDegrees", 0),
-                mimeType = json.optString("mimeType", "image/jpeg")
+                mimeType = json.optString("mimeType", "image/jpeg"),
+                isHdr = if (json.has("isHdr") && !json.isNull("isHdr")) json.optBoolean("isHdr") else null,
+                colorSpace = json.optString("colorSpace").takeIf { it.isNotEmpty() }
             )
             "VIDEO" -> VaultItemPayload.Video(
                 metadata = baseItem,
@@ -246,7 +251,8 @@ object VaultEntityMapper {
             "NOTE" -> VaultItemPayload.Note(
                 metadata = baseItem,
                 encryptedContentRef = json.optString("encryptedContentRef", ""),
-                characterCount = json.optInt("characterCount", 0)
+                characterCount = json.optInt("characterCount", 0),
+                wordCount = json.optInt("wordCount", 0)
             )
             "EMAIL" -> VaultItemPayload.Email(
                 metadata = baseItem,

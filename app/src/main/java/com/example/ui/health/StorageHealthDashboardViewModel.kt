@@ -146,7 +146,7 @@ class StorageHealthDashboardViewModel(
             val appContext = context.applicationContext
             val liveVaultDao = VaultDatabase.liveVaultDao(appContext)
             val healthService = StorageHealthServiceImpl(appContext, liveVaultDao)
-            val statisticsService = StorageStatisticsServiceImpl(liveVaultDao)
+            val statisticsService = StorageStatisticsServiceImpl(liveVaultDao, appContext)
 
             return StorageHealthDashboardViewModel(
                 context = appContext,

@@ -65,7 +65,8 @@ class NoteImportServiceImpl(
             val payload = VaultItemPayload.Note(
                 metadata = baseItem,
                 encryptedContentRef = itemId,
-                characterCount = charCount
+                characterCount = charCount,
+                wordCount = wordCount
             )
 
             val rawBytes = finalizedPayload.toJsonString().toByteArray(Charsets.UTF_8)
@@ -156,7 +157,8 @@ class NoteImportServiceImpl(
                 val payload = VaultItemPayload.Note(
                     metadata = updatedMeta,
                     encryptedContentRef = itemId,
-                    characterCount = charCount
+                    characterCount = charCount,
+                    wordCount = wordCount
                 )
 
                 val rawBytes = finalizedPayload.toJsonString().toByteArray(Charsets.UTF_8)
@@ -239,13 +241,11 @@ class NoteImportServiceImpl(
     }
 
     private fun calculateWordCount(text: String): Int {
-        if (text.isBlank()) return 0
-        return text.trim().split("\\s+".toRegex()).size
+        return ReadingTimeCalculator.calculateWordCount(text)
     }
 
     private fun calculateReadingTime(wordCount: Int): String {
-        val minutes = maxOf(1, wordCount / 200)
-        return "$minutes min read"
+        return ReadingTimeCalculator.formatReadingTime(wordCount)
     }
 
     private fun getFileNameFromUri(uri: Uri): String? {

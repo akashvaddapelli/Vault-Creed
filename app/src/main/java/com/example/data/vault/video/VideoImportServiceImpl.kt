@@ -16,12 +16,15 @@ import com.example.data.storage.contract.MetadataService
 import com.example.data.storage.contract.StorageService
 import com.example.data.storage.contract.ThumbnailService
 import com.example.data.storage.impl.MetadataServiceImpl
+import com.example.data.storage.impl.StorageServiceImpl
 import com.example.data.storage.model.AuditEventType
 import com.example.data.storage.model.AuditLogSeverity
 import com.example.data.storage.model.VaultFileLifecycleState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayInputStream
 import java.io.InputStream
+import java.io.SequenceInputStream
 import java.util.UUID
 
 class VideoImportServiceImpl(
@@ -32,6 +35,11 @@ class VideoImportServiceImpl(
     private val thumbnailService: ThumbnailService,
     private val auditLogService: AuditLogService? = null
 ) : VideoImportService {
+
+    private class DuplicateVideoDetectedException(
+        val existingItemId: String,
+        val displayName: String
+    ) : Exception("Duplicate video detected: $displayName")
 
     private val supportedMimeTypes = setOf(
         "video/mp4", "video/x-matroska", "video/quicktime",
@@ -54,6 +62,16 @@ class VideoImportServiceImpl(
     }
 
     private fun String?.isNullOrEmptyClean(): Boolean = this == null || this.trim().isEmpty()
+
+    private fun readHeaderProbe(stream: InputStream, buffer: ByteArray): Int {
+        var totalRead = 0
+        while (totalRead < buffer.size) {
+            val n = stream.read(buffer, totalRead, buffer.size - totalRead)
+            if (n <= 0) break
+            totalRead += n
+        }
+        return totalRead
+    }
 
     override suspend fun importVideoFromUri(
         context: Context,
@@ -84,60 +102,96 @@ class VideoImportServiceImpl(
                 return@withContext VideoImportResult.Error("Unsupported video format: $fileName ($mimeType)")
             }
 
-            // 2. Read header bytes & verify container header
-            val headerBytes = ByteArray(1024)
-            var bytesRead = 0
-            contentResolver.openInputStream(uri)?.use { stream ->
-                bytesRead = stream.read(headerBytes, 0, 1024)
-            }
-
-            if (bytesRead < 4 || !verifyContainerHeader(headerBytes, bytesRead, extension, mimeType)) {
-                return@withContext VideoImportResult.Error("Corrupted or invalid video file header in $fileName")
-            }
-
-            // 3. Read full raw bytes for checksum & encryption
-            val rawBytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                ?: return@withContext VideoImportResult.Error("Failed to read video stream from $uri")
-
-            val checksum = integrityService.calculateChecksum(rawBytes, "SHA-256")
-
-            // 4. Extract safe video metadata via MediaMetadataRetriever
-            val extractedMeta = extractSafeMetadata(context, uri, fileName, mimeType, fileSize, checksum)
-
-            // 5. Duplicate Detection
-            val existingPayloads = if (metadataService is MetadataServiceImpl) {
-                metadataService.getAllPayloads()
-            } else emptyList()
-
-            val existingDuplicate = existingPayloads.filterIsInstance<VaultItemPayload.Video>()
-                .find { it.metadata.checksum == checksum && it.metadata.status != VaultItemStatus.TRASHED }
-
-            if (existingDuplicate != null) {
-                return@withContext VideoImportResult.Duplicate(
-                    existingItemId = existingDuplicate.metadata.id,
-                    displayName = existingDuplicate.metadata.displayName
-                )
-            }
-
-            // 6. Encrypt raw payload via AES-256-GCM
+            // 2. Single-pass stream: verify header, stream-encrypt to v2 chunks, and compute SHA-256
             val itemId = UUID.randomUUID().toString()
-            val encryptResult = encryptionService.encrypt(rawBytes)
-            val encryptedBytes = encryptResult.getOrElse {
-                return@withContext VideoImportResult.Error("Encryption failed for $fileName", it)
+            val headerBytes = ByteArray(1024)
+            val encryptOutcome: ChunkedVideoCrypto.ChunkedEncryptionResult = try {
+                val stream = contentResolver.openInputStream(uri)
+                    ?: return@withContext VideoImportResult.Error("Failed to read video stream from $uri")
+
+                stream.use { rawStream ->
+                    val probeRead = readHeaderProbe(rawStream, headerBytes)
+                    if (probeRead < 4 || !verifyContainerHeader(headerBytes, probeRead, extension, mimeType)) {
+                        return@withContext VideoImportResult.Error("Corrupted or invalid video file header in $fileName")
+                    }
+
+                    val existingPayloads = if (metadataService is MetadataServiceImpl) {
+                        metadataService.getAllPayloads().filterIsInstance<VaultItemPayload.Video>()
+                    } else emptyList()
+
+                    val prefixedStream = SequenceInputStream(
+                        ByteArrayInputStream(headerBytes, 0, probeRead),
+                        rawStream
+                    )
+
+                    if (storageService is StorageServiceImpl) {
+                        val streamWriteResult = storageService.writeEncryptedPayloadStreaming(itemId) { tempFile ->
+                            val encRes = ChunkedVideoCrypto.encryptStreamToFile(
+                                inputStream = prefixedStream,
+                                outputFile = tempFile,
+                                fileId = itemId,
+                                encryptionService = encryptionService
+                            ).getOrElse { return@writeEncryptedPayloadStreaming Result.failure(it) }
+
+                            val duplicate = existingPayloads.find {
+                                it.metadata.checksum == encRes.sha256Hex && it.metadata.status != VaultItemStatus.TRASHED
+                            }
+                            if (duplicate != null) {
+                                return@writeEncryptedPayloadStreaming Result.failure(
+                                    DuplicateVideoDetectedException(duplicate.metadata.id, duplicate.metadata.displayName)
+                                )
+                            }
+                            Result.success(encRes)
+                        }
+
+                        streamWriteResult.getOrElse { err ->
+                            if (err is DuplicateVideoDetectedException) {
+                                return@withContext VideoImportResult.Duplicate(
+                                    existingItemId = err.existingItemId,
+                                    displayName = err.displayName
+                                )
+                            }
+                            return@withContext VideoImportResult.Error("Encryption or storage failed for $fileName", err)
+                        }
+                    } else {
+                        val (v2Bytes, encRes) = ChunkedVideoCrypto.encryptStreamToByteArray(
+                            inputStream = prefixedStream,
+                            fileId = itemId,
+                            encryptionService = encryptionService
+                        ).getOrElse {
+                            return@withContext VideoImportResult.Error("Encryption failed for $fileName", it)
+                        }
+
+                        val duplicate = existingPayloads.find {
+                            it.metadata.checksum == encRes.sha256Hex && it.metadata.status != VaultItemStatus.TRASHED
+                        }
+                        if (duplicate != null) {
+                            return@withContext VideoImportResult.Duplicate(
+                                existingItemId = duplicate.metadata.id,
+                                displayName = duplicate.metadata.displayName
+                            )
+                        }
+
+                        val writeResult = storageService.writeEncryptedPayload(itemId, v2Bytes)
+                        if (writeResult.isFailure) {
+                            return@withContext VideoImportResult.Error("Storage write failed for $fileName", writeResult.exceptionOrNull())
+                        }
+                        encRes
+                    }
+                }
+            } finally {
+                headerBytes.fill(0)
             }
 
-            // Zero rawBytes memory buffer
-            rawBytes.fill(0)
+            val checksum = encryptOutcome.sha256Hex
+            val resolvedFileSize = if (fileSize > 0L) fileSize else encryptOutcome.header.originalLength
 
-            // 7. Store encrypted payload
-            val writeResult = storageService.writeEncryptedPayload(itemId, encryptedBytes)
-            if (writeResult.isFailure) {
-                return@withContext VideoImportResult.Error("Storage write failed for $fileName", writeResult.exceptionOrNull())
-            }
+            // 3. Extract safe video metadata via MediaMetadataRetriever (streams via URI, no full-file RAM buffer)
+            val extractedMeta = extractSafeMetadata(context, uri, fileName, mimeType, resolvedFileSize, checksum)
 
             storageService.updateLifecycleState(itemId, VaultFileLifecycleState.AVAILABLE)
 
-            // 8. Generate Encrypted Thumbnail frame
+            // 4. Generate Encrypted Thumbnail frame directly from URI
             var hasThumb = false
             try {
                 val thumbResult = thumbnailService.generateVideoThumbnail(itemId, uri.toString())
@@ -151,7 +205,7 @@ class VideoImportServiceImpl(
                 }
             } catch (_: Exception) {}
 
-            // 9. Construct BaseVaultItem & VaultItemPayload.Video
+            // 5. Construct BaseVaultItem & VaultItemPayload.Video
             val displayTitle = customTitle ?: fileName
             val initialTags = mutableListOf<VaultTag>()
             if (collectionName.isNotBlank() && collectionName != "Personal") {

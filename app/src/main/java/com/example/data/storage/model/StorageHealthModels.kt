@@ -21,5 +21,9 @@ data class StorageHealthMetrics(
     val integrityFailuresCount: Int,
     val corruptedItemsCount: Int,
     val healthStatus: StorageHealthStatus,
-    val checkedAtTimestamp: Long = System.currentTimeMillis()
+    val checkedAtTimestamp: Long = System.currentTimeMillis(),
+    val totalDeviceStorageBytes: Long = 0L,
+    val thumbnailTempSizeBytes: Long = 0L,
+    val thumbnailsStorageSizeBytes: Long = 0L,
+    val categoryStorageBytes: Map<String, Long> = emptyMap()
 )

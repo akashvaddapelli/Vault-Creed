@@ -4,13 +4,22 @@ import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import com.example.data.SecurityPreferences
+import androidx.lifecycle.viewModelScope
+import com.example.data.storage.contract.AuditLogService
+import com.example.data.storage.db.VaultDatabase
+import com.example.data.storage.impl.AuditLogServiceImpl
+import com.example.data.storage.model.AuditEventType
+import com.example.data.storage.model.AuditLogSeverity
 import com.example.security.KeystoreHelper
+import com.example.security.RecoveryCodeManager
 import com.example.security.SessionManager
 import com.example.security.TotpManager
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 
 data class DiagnosticUiState(
     val template: DiagnosticTemplate = DiagnosticTemplate.getRandomTemplate(),
@@ -26,6 +35,8 @@ data class DiagnosticUiState(
 class DiagnosticViewModel(
     private val securityPreferences: SecurityPreferences,
     private val sessionManager: SessionManager? = null,
+    private val auditLogService: AuditLogService? = null,
+    private val auditLogServiceProvider: (() -> AuditLogService?)? = null,
     private val timeSecondsProvider: () -> Long = { System.currentTimeMillis() / 1000L }
 ) : ViewModel() {
 
@@ -52,9 +63,19 @@ class DiagnosticViewModel(
         }
     }
 
+    private fun resolveAuditLogService(): AuditLogService? {
+        return auditLogServiceProvider?.invoke() ?: auditLogService
+    }
+
     fun onCodeChanged(newCode: String) {
-        val filtered = newCode.filter { it in '0'..'9' }.take(6)
-        _uiState.update { it.copy(diagnosticCode = filtered, errorMessage = null) }
+        val uppercase = newCode.uppercase()
+        val filtered = uppercase.filter { it in '0'..'9' || it in 'A'..'Z' || it == '-' }.take(14)
+        val sanitized = if (filtered.all { it in '0'..'9' } && filtered.length != 12) {
+            filtered.take(6)
+        } else {
+            filtered
+        }
+        _uiState.update { it.copy(diagnosticCode = sanitized, errorMessage = null) }
     }
 
     fun onRetryClicked() {
@@ -72,12 +93,21 @@ class DiagnosticViewModel(
     }
 
     /**
-     * Verifies the entered 6-digit Diagnostic Validation Code against the stored TOTP secret.
+     * Verifies the entered 6-digit Diagnostic Validation Code against the stored TOTP secret,
+     * or accepts a single-use recovery code (XXXX-XXXX-XXXX) to allow authenticator reset.
      * Fails closed on missing/corrupted/undecryptable secrets, invalid Base32, or invalid code inputs.
      * Memory for code is cleared immediately after capture.
      */
     fun verifyDiagnosticCode(onSuccess: () -> Unit, onFailure: () -> Unit) {
-        verifyDiagnosticCode(_uiState.value.diagnosticCode, onSuccess, onFailure)
+        verifyDiagnosticCode(_uiState.value.diagnosticCode, onSuccess, onRecoveryAccepted = {}, onFailure = onFailure)
+    }
+
+    fun verifyDiagnosticCode(
+        onSuccess: () -> Unit,
+        onRecoveryAccepted: () -> Unit,
+        onFailure: () -> Unit
+    ) {
+        verifyDiagnosticCode(_uiState.value.diagnosticCode, onSuccess, onRecoveryAccepted, onFailure)
     }
 
     internal fun verifyDiagnosticCode(
@@ -85,8 +115,55 @@ class DiagnosticViewModel(
         onSuccess: () -> Unit,
         onFailure: () -> Unit
     ) {
+        verifyDiagnosticCode(enteredCode, onSuccess, onRecoveryAccepted = {}, onFailure = onFailure)
+    }
+
+    internal fun verifyDiagnosticCode(
+        enteredCode: String,
+        onSuccess: () -> Unit,
+        onRecoveryAccepted: () -> Unit,
+        onFailure: () -> Unit
+    ) {
         // Clear sensitive code from state memory immediately
         _uiState.update { it.copy(diagnosticCode = "", isVerifying = true, errorMessage = null) }
+
+        val cleanRecovery = RecoveryCodeManager.normalizeCode(enteredCode)
+        if (RecoveryCodeManager.isValidFormat(cleanRecovery)) {
+            val isRecoveryValid = securityPreferences.verifyAndConsumeRecoveryCode(cleanRecovery)
+            if (isRecoveryValid) {
+                securityPreferences.lastFailedAttemptTimestamp = 0L
+                viewModelScope.launch(Dispatchers.IO) {
+                    runCatching {
+                        resolveAuditLogService()?.logEvent(
+                            eventType = AuditEventType.RECOVERY_CODE_USAGE,
+                            description = "Recovery code used for authenticator reset.",
+                            severity = AuditLogSeverity.WARNING
+                        )
+                    }
+                }
+                _uiState.update {
+                    it.copy(
+                        isVerifying = false,
+                        isAuthenticated = false,
+                        errorMessage = null
+                    )
+                }
+                onRecoveryAccepted()
+                return
+            } else {
+                sessionManager?.lockApplicationSessionNow()
+                _uiState.update {
+                    it.copy(
+                        isVerifying = false,
+                        isAuthenticated = false,
+                        errorMessage = "Invalid diagnostic validation code."
+                    )
+                }
+                securityPreferences.lastFailedAttemptTimestamp = System.currentTimeMillis()
+                onFailure()
+                return
+            }
+        }
 
         var failureMessage: String? = null
         val isCodeFormatValid = enteredCode.length == 6 && enteredCode.all { it in '0'..'9' }
@@ -122,7 +199,17 @@ class DiagnosticViewModel(
         }
 
         if (isValid) {
+            securityPreferences.lastFailedAttemptTimestamp = 0L
             sessionManager?.startApplicationSession()
+            viewModelScope.launch(Dispatchers.IO) {
+                runCatching {
+                    resolveAuditLogService()?.logEvent(
+                        eventType = AuditEventType.TOTP_SUCCESS,
+                        description = "Diagnostic validation code verified successfully.",
+                        severity = AuditLogSeverity.INFO
+                    )
+                }
+            }
             _uiState.update {
                 it.copy(
                     isVerifying = false,
@@ -153,7 +240,10 @@ class DiagnosticViewModel(
                 val appContext = context.applicationContext
                 return DiagnosticViewModel(
                     securityPreferences = SecurityPreferences(appContext),
-                    sessionManager = SessionManager.getInstance(appContext)
+                    sessionManager = SessionManager.getInstance(appContext),
+                    auditLogServiceProvider = {
+                        AuditLogServiceImpl(VaultDatabase.liveAuditLogDao(appContext), appContext)
+                    }
                 ) as T
             }
             throw IllegalArgumentException("Unknown ViewModel class")

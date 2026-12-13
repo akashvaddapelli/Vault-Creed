@@ -82,7 +82,8 @@ sealed interface VaultItemPayload {
     data class Note(
         override val metadata: BaseVaultItem,
         val encryptedContentRef: String = "",
-        val characterCount: Int = 0
+        val characterCount: Int = 0,
+        val wordCount: Int = 0
     ) : VaultItemPayload
 
     data class Email(

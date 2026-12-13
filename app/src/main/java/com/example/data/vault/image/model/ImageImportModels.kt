@@ -46,7 +46,7 @@ data class ExtractedImageMetadata(
     val orientationDegrees: Int,
     val dateCreated: Long?,
     val dateModified: Long?,
-    // Nullable placeholders for future advanced metadata extraction
+    // Optional extended metadata populated when supported by image decoder
     val isHdr: Boolean? = null,
     val colorSpace: String? = null,
     val bitDepth: Int? = null,

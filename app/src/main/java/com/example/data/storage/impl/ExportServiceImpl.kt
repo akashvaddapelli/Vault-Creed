@@ -8,7 +8,9 @@ import com.example.data.storage.contract.StorageService
 import com.example.data.storage.model.ExportDestination
 import com.example.data.storage.model.ExportDestinationMode
 import com.example.data.storage.model.StorageError
+import com.example.data.vault.video.ChunkedVideoCrypto
 import java.io.File
+import java.io.FileOutputStream
 
 /**
  * Implementation of [ExportService] providing secure temporary or permanent asset export from the vault.
@@ -34,16 +36,6 @@ class ExportServiceImpl(
             val metadataResult = metadataService.getMetadata(itemId)
             val metadata = metadataResult.getOrNull() ?: return Result.failure(StorageError.ItemNotFound(itemId))
 
-            val encryptedPayloadResult = storageService.readEncryptedPayload(itemId)
-            val encryptedBytes = encryptedPayloadResult.getOrElse {
-                return Result.failure(StorageError.ExportFailed("Failed to read encrypted payload", it))
-            }
-
-            val decryptResult = encryptionService.decrypt(encryptedBytes)
-            val decryptedBytes = decryptResult.getOrElse {
-                return Result.failure(StorageError.ExportFailed("Failed to decrypt payload for export", it))
-            }
-
             val fileName = metadata.displayName.ifEmpty { "${metadata.id}.bin" }
 
             val outputFile = when (destination.mode) {
@@ -58,7 +50,43 @@ class ExportServiceImpl(
                 }
             }
 
-            outputFile.writeBytes(decryptedBytes)
+            val storageImpl = storageService as? StorageServiceImpl
+            val resolvedFile = storageImpl?.resolvePayloadFileForRead(itemId)?.getOrNull()
+            if (resolvedFile != null && ChunkedVideoCrypto.isV2File(resolvedFile)) {
+                val streamResult = try {
+                    FileOutputStream(outputFile).use { fos ->
+                        ChunkedVideoCrypto.decryptV2FileToStream(
+                            file = resolvedFile,
+                            fileId = itemId,
+                            outputStream = fos,
+                            encryptionService = encryptionService
+                        )
+                    }
+                } catch (e: Exception) {
+                    runCatching { outputFile.delete() }
+                    Result.failure(e)
+                }
+                streamResult.getOrElse {
+                    runCatching { outputFile.delete() }
+                    return Result.failure(StorageError.ExportFailed("Failed to stream-decrypt v2 payload for export", it))
+                }
+            } else {
+                val encryptedPayloadResult = storageService.readEncryptedPayload(itemId)
+                val encryptedBytes = encryptedPayloadResult.getOrElse {
+                    return Result.failure(StorageError.ExportFailed("Failed to read encrypted payload", it))
+                }
+
+                val decryptResult = encryptionService.decrypt(encryptedBytes)
+                val decryptedBytes = decryptResult.getOrElse {
+                    return Result.failure(StorageError.ExportFailed("Failed to decrypt payload for export", it))
+                }
+
+                try {
+                    outputFile.writeBytes(decryptedBytes)
+                } finally {
+                    decryptedBytes.fill(0)
+                }
+            }
 
             // Update metadata lastExportedAt timestamp
             metadataService.updateMetadata(itemId) { item ->

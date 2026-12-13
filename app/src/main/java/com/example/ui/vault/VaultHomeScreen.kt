@@ -1,16 +1,8 @@
 package com.example.ui.vault
 
 import androidx.compose.animation.*
-import com.example.data.SecurityPreferences
-import com.example.data.model.VaultCategoryType
-import com.example.security.EnforceSecureWindowFlag
-import com.example.security.SessionManager
-import com.example.security.refreshVaultSessionOnInteraction
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -26,8 +18,26 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.SecurityPreferences
+import com.example.data.model.VaultCategoryType
+import com.example.data.model.VaultItemStatus
+import com.example.data.storage.contract.StorageHealthService
+import com.example.data.storage.db.VaultDao
+import com.example.data.storage.db.VaultDatabase
+import com.example.data.storage.db.VaultItemEntity
+import com.example.data.storage.impl.StorageHealthServiceImpl
+import com.example.data.storage.model.StorageHealthMetrics
+import com.example.security.EnforceSecureWindowFlag
+import com.example.security.SessionManager
+import com.example.security.refreshVaultSessionOnInteraction
+import com.example.ui.health.formatBytes
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -35,7 +45,11 @@ fun VaultHomeScreen(
     onCategorySelected: (VaultCategoryType) -> Unit,
     onLockVault: () -> Unit,
     sessionManager: SessionManager? = null,
-    securityPreferences: SecurityPreferences? = null
+    securityPreferences: SecurityPreferences? = null,
+    onNewNoteSelected: (() -> Unit)? = null,
+    onImportCategorySelected: ((VaultCategoryType) -> Unit)? = null,
+    vaultDaoOverride: VaultDao? = null,
+    storageHealthServiceOverride: StorageHealthService? = null
 ) {
     EnforceSecureWindowFlag("VaultHomeScreen")
     val context = LocalContext.current
@@ -45,24 +59,140 @@ fun VaultHomeScreen(
     val resolvedSecurityPreferences = remember(context, securityPreferences) {
         securityPreferences ?: SecurityPreferences(context.applicationContext)
     }
-    val categories = remember { VaultCategoryItem.getAllCategories() }
-    var searchQuery by remember { mutableStateOf("") }
-    val snackbarHostState = remember { SnackbarHostState() }
-    var actionNotice by remember { mutableStateOf<String?>(null) }
-
-    LaunchedEffect(actionNotice) {
-        actionNotice?.let {
-            snackbarHostState.showSnackbar(it)
-            actionNotice = null
+    val resolvedVaultDao = remember(context, vaultDaoOverride) {
+        vaultDaoOverride ?: runCatching {
+            VaultDatabase.liveVaultDao(context.applicationContext)
+        }.getOrNull()
+    }
+    val resolvedHealthService = remember(context, resolvedVaultDao, storageHealthServiceOverride) {
+        storageHealthServiceOverride ?: resolvedVaultDao?.let {
+            StorageHealthServiceImpl(context.applicationContext, it)
         }
     }
 
-    val filteredCategories = remember(searchQuery) {
+    var activeItems by remember { mutableStateOf<List<VaultItemEntity>>(emptyList()) }
+    var healthMetrics by remember { mutableStateOf<StorageHealthMetrics?>(null) }
+
+    LaunchedEffect(resolvedVaultDao) {
+        val dao = resolvedVaultDao ?: return@LaunchedEffect
+        runCatching {
+            dao.getItemsByStatus(VaultItemStatus.ACTIVE.name)
+                .catch { emit(emptyList()) }
+                .collectLatest { items ->
+                    activeItems = items
+                }
+        }
+    }
+
+    LaunchedEffect(resolvedHealthService, activeItems.size) {
+        val service = resolvedHealthService ?: return@LaunchedEffect
+        val loaded = withContext(Dispatchers.IO) {
+            runCatching { service.getStorageHealthMetrics().getOrNull() }.getOrNull()
+        }
+        if (loaded != null) {
+            healthMetrics = loaded
+        }
+    }
+
+    val favoriteItems = remember(activeItems) {
+        activeItems.filter { it.isFavorite }
+    }
+    val recentItems = remember(activeItems) {
+        activeItems
+            .sortedByDescending { maxOf(it.lastOpenedAt ?: 0L, it.modifiedAt, it.createdAt) }
+            .take(10)
+    }
+    val categoryCounts = remember(activeItems, favoriteItems, recentItems) {
+        val counts = mutableMapOf<VaultCategoryType, Int>()
+        activeItems.forEach { entity ->
+            val cat = runCatching { VaultCategoryType.valueOf(entity.category) }
+                .getOrDefault(VaultCategoryType.CUSTOM)
+            counts[cat] = (counts[cat] ?: 0) + 1
+        }
+        counts[VaultCategoryType.FAVORITES] = favoriteItems.size
+        counts[VaultCategoryType.RECENT] = recentItems.size
+        counts
+    }
+
+    val categories = remember(categoryCounts) { VaultCategoryItem.getAllCategories(categoryCounts) }
+    var searchQuery by remember { mutableStateOf("") }
+    var showImportPicker by remember { mutableStateOf(false) }
+
+    val filteredCategories = remember(searchQuery, categories) {
         if (searchQuery.isBlank()) categories
         else categories.filter {
             it.title.contains(searchQuery, ignoreCase = true) ||
-            it.subtitle.contains(searchQuery, ignoreCase = true)
+                it.subtitle.contains(searchQuery, ignoreCase = true)
         }
+    }
+
+    if (showImportPicker) {
+        val importCategories = remember(categories) {
+            categories.filter {
+                it.type == VaultCategoryType.IMAGES ||
+                    it.type == VaultCategoryType.DOCUMENTS ||
+                    it.type == VaultCategoryType.VIDEOS ||
+                    it.type == VaultCategoryType.NOTES ||
+                    it.type == VaultCategoryType.PASSWORDS ||
+                    it.type == VaultCategoryType.EMAILS
+            }
+        }
+        AlertDialog(
+            onDismissRequest = { showImportPicker = false },
+            title = { Text("Import to Vault", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Choose a vault module to import or create an encrypted item.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    importCategories.forEach { category ->
+                        OutlinedCard(
+                            onClick = {
+                                showImportPicker = false
+                                (onImportCategorySelected ?: onCategorySelected)(category.type)
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("import_picker_${category.type.name.lowercase()}")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = category.icon,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = category.title,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = category.subtitle,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showImportPicker = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 
     Scaffold(
@@ -101,8 +231,7 @@ fun VaultHomeScreen(
                     }
                 }
             )
-        },
-        snackbarHost = { SnackbarHost(hostState = snackbarHostState) }
+        }
     ) { innerPadding ->
         Column(
             modifier = Modifier
@@ -112,6 +241,26 @@ fun VaultHomeScreen(
                 .padding(20.dp)
         ) {
             // Storage Summary Card
+            val usedBytes = healthMetrics?.totalEncryptedStorageSizeBytes
+                ?: activeItems.sumOf { it.sizeBytes.coerceAtLeast(0L) }
+            val availableBytes = healthMetrics?.availableDeviceStorageBytes ?: 0L
+            val totalDeviceBytes = healthMetrics?.totalDeviceStorageBytes ?: 0L
+            val capacityDenom = if (totalDeviceBytes > 0L) totalDeviceBytes else (usedBytes + availableBytes)
+            val usageProgress = if (capacityDenom > 0L) {
+                (usedBytes.toFloat() / capacityDenom.toFloat()).coerceIn(0f, 1f)
+            } else {
+                0f
+            }
+            val storageSummaryText = if (healthMetrics != null) {
+                if (totalDeviceBytes > 0L) {
+                    "${formatBytes(usedBytes)} used • ${formatBytes(availableBytes)} free of ${formatBytes(totalDeviceBytes)}"
+                } else {
+                    "${formatBytes(usedBytes)} used • ${formatBytes(availableBytes)} free"
+                }
+            } else {
+                "${formatBytes(usedBytes)} used"
+            }
+
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(20.dp),
@@ -124,7 +273,7 @@ fun VaultHomeScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = "Vault Storage",
                                 style = MaterialTheme.typography.titleMedium.copy(
@@ -132,9 +281,10 @@ fun VaultHomeScreen(
                                 )
                             )
                             Text(
-                                text = "1.2 GB of 32.0 GB used",
+                                text = storageSummaryText,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.testTag("vault_storage_summary_text")
                             )
                         }
                         Surface(
@@ -155,7 +305,7 @@ fun VaultHomeScreen(
                     Spacer(modifier = Modifier.height(16.dp))
 
                     LinearProgressIndicator(
-                        progress = { 0.038f },
+                        progress = { usageProgress },
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(8.dp)
@@ -168,7 +318,7 @@ fun VaultHomeScreen(
 
             Spacer(modifier = Modifier.height(20.dp))
 
-            // Search Bar (UI only)
+            // Search Bar (Category filter)
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
@@ -215,14 +365,20 @@ fun VaultHomeScreen(
                     modifier = Modifier.weight(1f),
                     icon = Icons.Default.Add,
                     label = "Import",
-                    onClick = { actionNotice = "Import action in temporary placeholder mode." },
+                    onClick = { showImportPicker = true },
                     testTag = "vault_quick_action_import"
                 )
                 QuickActionButton(
                     modifier = Modifier.weight(1f),
                     icon = Icons.Default.NoteAdd,
                     label = "New Note",
-                    onClick = { actionNotice = "New Note action in temporary placeholder mode." },
+                    onClick = {
+                        if (onNewNoteSelected != null) {
+                            onNewNoteSelected()
+                        } else {
+                            onCategorySelected(VaultCategoryType.NOTES)
+                        }
+                    },
                     testTag = "vault_quick_action_note"
                 )
                 QuickActionButton(
@@ -269,46 +425,152 @@ fun VaultHomeScreen(
                 }
             }
 
+            if (favoriteItems.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(24.dp))
+
+                Text(
+                    text = "Favorites",
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.testTag("vault_home_favorites_header")
+                )
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.testTag("vault_home_favorites_section")
+                ) {
+                    favoriteItems.take(10).forEach { entity ->
+                        val itemCategory = runCatching { VaultCategoryType.valueOf(entity.category) }
+                            .getOrDefault(VaultCategoryType.CUSTOM)
+                        VaultSummaryItemRow(
+                            entity = entity,
+                            category = itemCategory,
+                            leadingIcon = Icons.Default.Star,
+                            onClick = { onCategorySelected(itemCategory) }
+                        )
+                    }
+                }
+            }
+
             Spacer(modifier = Modifier.height(24.dp))
 
-            // Recent Activity Section (Placeholder)
             Text(
-                text = "Recent Activity",
+                text = "Recent",
                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                 color = MaterialTheme.colorScheme.onBackground
             )
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f),
-                border = androidx.compose.foundation.BorderStroke(
-                    1.dp,
-                    MaterialTheme.colorScheme.outlineVariant
-                )
-            ) {
-                Row(
-                    modifier = Modifier.padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically
+            if (recentItems.isEmpty()) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f),
+                    border = androidx.compose.foundation.BorderStroke(
+                        1.dp,
+                        MaterialTheme.colorScheme.outlineVariant
+                    )
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Info,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Text(
-                        text = "No recent activity recorded in encrypted vault.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Row(
+                        modifier = Modifier.padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.History,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Text(
+                            text = "No items stored in encrypted vault yet.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            } else {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.testTag("vault_home_recent_section")
+                ) {
+                    recentItems.forEach { entity ->
+                        val itemCategory = runCatching { VaultCategoryType.valueOf(entity.category) }
+                            .getOrDefault(VaultCategoryType.CUSTOM)
+                        VaultSummaryItemRow(
+                            entity = entity,
+                            category = itemCategory,
+                            leadingIcon = categoryIconFor(itemCategory),
+                            onClick = { onCategorySelected(itemCategory) }
+                        )
+                    }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun VaultSummaryItemRow(
+    entity: VaultItemEntity,
+    category: VaultCategoryType,
+    leadingIcon: ImageVector,
+    onClick: () -> Unit
+) {
+    ElevatedCard(
+        onClick = onClick,
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = leadingIcon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(20.dp)
+            )
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = entity.title.ifBlank { entity.displayName },
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "${category.name.lowercase().replaceFirstChar { it.uppercase() }} • ${formatBytes(entity.sizeBytes)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Icon(
+                imageVector = Icons.Default.ChevronRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+private fun categoryIconFor(category: VaultCategoryType): ImageVector = when (category) {
+    VaultCategoryType.IMAGES -> Icons.Default.Image
+    VaultCategoryType.VIDEOS -> Icons.Default.Videocam
+    VaultCategoryType.DOCUMENTS -> Icons.Default.Description
+    VaultCategoryType.PASSWORDS -> Icons.Default.VpnKey
+    VaultCategoryType.NOTES -> Icons.Default.StickyNote2
+    VaultCategoryType.EMAILS -> Icons.Default.Email
+    VaultCategoryType.FAVORITES -> Icons.Default.Star
+    VaultCategoryType.RECENT -> Icons.Default.History
+    else -> Icons.Default.Folder
 }
 
 @Composable

@@ -373,9 +373,15 @@ fun SecureImageViewer(
                 }
 
                 val checksumString = item.metadata.checksum ?: "N/A"
+                val hdrStatus = when (item.isHdr) {
+                    true -> "Yes"
+                    false -> "No"
+                    null -> "Unknown"
+                }
 
                 InfoRow("Display Name", item.metadata.displayName)
                 InfoRow("Resolution", "${item.width} x ${item.height} px")
+                InfoRow("HDR", hdrStatus)
                 InfoRow("File Size", formattedSize)
                 InfoRow("Imported On", formattedDate)
                 InfoRow("Category", item.metadata.category.name)
@@ -407,6 +413,7 @@ fun SecureImageViewer(
                             val fullMetadata = """
                                 Name: ${item.metadata.displayName}
                                 Resolution: ${item.width} x ${item.height} px
+                                HDR: $hdrStatus
                                 Size: $formattedSize
                                 Imported: $formattedDate
                                 Security Profile: AES-256-GCM (v${item.metadata.securityProfileVersion})

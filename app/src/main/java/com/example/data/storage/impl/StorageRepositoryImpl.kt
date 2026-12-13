@@ -12,6 +12,7 @@ import com.example.data.storage.contract.TrashService
 import com.example.data.storage.model.StorageError
 import com.example.data.storage.model.StorageEvent
 import com.example.data.storage.model.VaultFileLifecycleState
+import com.example.data.vault.video.ChunkedVideoCrypto
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -116,7 +117,11 @@ class StorageRepositoryImpl(
                 return Result.failure(StorageError.ItemNotFound(itemId))
             }
 
-            val decryptResult = encryptionService.decrypt(encryptedBytes)
+            val decryptResult = if (ChunkedVideoCrypto.isV2Magic(encryptedBytes)) {
+                ChunkedVideoCrypto.decryptV2BytesToByteArray(encryptedBytes, itemId, encryptionService)
+            } else {
+                encryptionService.decrypt(encryptedBytes)
+            }
             val decryptedBytes = decryptResult.getOrElse {
                 return Result.failure(StorageError.CorruptedData("Decryption failure", it))
             }

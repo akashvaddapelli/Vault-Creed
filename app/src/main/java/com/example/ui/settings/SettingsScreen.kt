@@ -19,6 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -54,6 +55,9 @@ fun SettingsScreen(
     var showPinChangeDialog by remember { mutableStateOf(false) }
     var showBackupDialog by remember { mutableStateOf(false) }
     var showRestoreDialog by remember { mutableStateOf(false) }
+    var showRecoveryCodePinDialog by remember { mutableStateOf(false) }
+    var showDisplayCodesDialog by remember { mutableStateOf(false) }
+    var generatedCodes by remember { mutableStateOf<List<String>>(emptyList()) }
 
     Scaffold(
         topBar = {
@@ -119,6 +123,14 @@ fun SettingsScreen(
                 actionLabel = "Modify",
                 onClick = { showPinChangeDialog = true },
                 testTag = "settings_action_change_pin"
+            )
+
+            SettingsActionRow(
+                title = "Generate New Recovery Codes",
+                subtitle = "Create 5 new single-use recovery codes. Replaces existing codes.",
+                actionLabel = "Generate",
+                onClick = { showRecoveryCodePinDialog = true },
+                testTag = "settings_generate_recovery_codes_btn"
             )
 
             Divider()
@@ -323,6 +335,131 @@ fun SettingsScreen(
                     onClick = { closeAndClearPinDialog() }
                 ) {
                     Text("Cancel")
+                }
+            }
+        )
+    }
+
+    // Generate New Recovery Codes - Verify PIN Dialog
+    if (showRecoveryCodePinDialog) {
+        var recoveryVaultPin by remember { mutableStateOf("") }
+        var pinError by remember { mutableStateOf<String?>(null) }
+
+        fun closeRecoveryPinDialog() {
+            recoveryVaultPin = ""
+            pinError = null
+            showRecoveryCodePinDialog = false
+        }
+
+        AlertDialog(
+            onDismissRequest = { closeRecoveryPinDialog() },
+            title = { Text("Verify Vault PIN", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Enter your Vault PIN to generate new recovery codes.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+
+                    OutlinedTextField(
+                        value = recoveryVaultPin,
+                        onValueChange = {
+                            recoveryVaultPin = it.filter { ch -> ch.isDigit() }.take(PinValidator.MAX_DIGITS)
+                            pinError = null
+                        },
+                        modifier = Modifier.testTag("settings_recovery_pin_input"),
+                        label = { Text("Vault PIN") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        singleLine = true,
+                        isError = pinError != null,
+                        supportingText = pinError?.let { err ->
+                            {
+                                Text(
+                                    err,
+                                    color = MaterialTheme.colorScheme.error,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    modifier = Modifier.testTag("settings_recovery_pin_error")
+                                )
+                            }
+                        }
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    modifier = Modifier.testTag("settings_recovery_pin_confirm_button"),
+                    onClick = {
+                        val res = viewModel.regenerateRecoveryCodes(recoveryVaultPin)
+                        if (res.isSuccess) {
+                            generatedCodes = res.getOrThrow()
+                            closeRecoveryPinDialog()
+                            showDisplayCodesDialog = true
+                        } else {
+                            pinError = res.exceptionOrNull()?.message ?: "Incorrect Vault PIN."
+                        }
+                    }
+                ) {
+                    Text("Confirm")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { closeRecoveryPinDialog() }
+                ) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    // Display New Recovery Codes Dialog
+    if (showDisplayCodesDialog) {
+        AlertDialog(
+            onDismissRequest = {
+                generatedCodes = emptyList()
+                showDisplayCodesDialog = false
+            },
+            title = { Text("New Recovery Codes", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        "Warning: Write down or securely store these 5 codes. They will only be displayed once. Each code can be used once to reset your PIN or authenticator. All old codes have been invalidated.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            for (index in generatedCodes.indices) {
+                                Text(
+                                    text = "${index + 1}.  ${generatedCodes[index]}",
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 15.sp,
+                                    modifier = Modifier.testTag("settings_recovery_code_$index")
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    modifier = Modifier.testTag("settings_recovery_codes_done_button"),
+                    onClick = {
+                        generatedCodes = emptyList()
+                        showDisplayCodesDialog = false
+                    }
+                ) {
+                    Text("Done")
                 }
             }
         )

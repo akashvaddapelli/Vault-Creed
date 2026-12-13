@@ -97,7 +97,7 @@ enum class FilterOption(val label: String) {
     WEBP("WEBP"),
     GIF("GIF"),
     HEIF("HEIF / HEIC"),
-    HDR("HDR Placeholder")
+    HDR("HDR")
 }
 
 /**
@@ -211,14 +211,22 @@ class ImageGalleryViewModel(
         observeVaultData()
     }
 
+    private suspend fun toImagePayload(baseItem: BaseVaultItem): VaultItemPayload.Image {
+        if (metadataService is MetadataServiceImpl) {
+            val payload = metadataService.getPayload(baseItem.id).getOrNull() as? VaultItemPayload.Image
+            if (payload != null) {
+                return payload
+            }
+        }
+        return VaultItemPayload.Image(metadata = baseItem, mimeType = "image/jpeg")
+    }
+
     private fun observeVaultData() {
         viewModelScope.launch {
             // Observe Active Vault Items
             launch {
                 storageRepository.observeItemsByCategory(VaultCategoryType.IMAGES).collect { baseItems ->
-                    _rawActiveItems.value = baseItems.map { baseItem ->
-                        VaultItemPayload.Image(metadata = baseItem, mimeType = "image/jpeg")
-                    }
+                    _rawActiveItems.value = baseItems.map { toImagePayload(it) }
                     updateProcessedGalleryState()
                 }
             }
@@ -226,9 +234,9 @@ class ImageGalleryViewModel(
             // Observe Trashed Items
             launch {
                 trashService.observeTrashedItems().collect { trashedBaseItems ->
-                    _rawTrashedItems.value = trashedBaseItems.filter { it.category == VaultCategoryType.IMAGES }.map { baseItem ->
-                        VaultItemPayload.Image(metadata = baseItem, mimeType = "image/jpeg")
-                    }
+                    _rawTrashedItems.value = trashedBaseItems
+                        .filter { it.category == VaultCategoryType.IMAGES }
+                        .map { toImagePayload(it) }
                     updateProcessedGalleryState()
                 }
             }
@@ -243,16 +251,19 @@ class ImageGalleryViewModel(
 
     fun updateSearchQuery(query: String) {
         _searchQuery.value = query
+        val resultCount = updateProcessedGalleryState()
         if (query.isNotBlank()) {
+            val queryLength = query.length
+            val tabName = _tabMode.value.name
             viewModelScope.launch {
                 auditLogService.logEvent(
                     eventType = AuditEventType.SEARCH_PERFORMED,
-                    description = "Metadata search performed with query string: '$query'",
-                    severity = AuditLogSeverity.INFO
+                    description = "Image vault search performed (screen=IMAGE_VAULT, category=${VaultCategoryType.IMAGES.name}, tab=$tabName, queryLength=$queryLength, resultCount=$resultCount)",
+                    severity = AuditLogSeverity.INFO,
+                    metadataJson = "{\"screen\":\"IMAGE_VAULT\",\"category\":\"${VaultCategoryType.IMAGES.name}\",\"tab\":\"$tabName\",\"queryLength\":$queryLength,\"resultCount\":$resultCount}"
                 )
             }
         }
-        updateProcessedGalleryState()
     }
 
     fun setSortOption(option: SortOption) {
@@ -265,13 +276,13 @@ class ImageGalleryViewModel(
         updateProcessedGalleryState()
     }
 
-    private fun updateProcessedGalleryState() {
+    private fun updateProcessedGalleryState(): Int {
         val rawSource = if (_tabMode.value == GalleryTabMode.ACTIVE_VAULT) _rawActiveItems.value else _rawTrashedItems.value
         val totalCount = rawSource.size
 
         if (rawSource.isEmpty()) {
             _galleryState.value = ImageGalleryState.Empty
-            return
+            return 0
         }
 
         val query = _searchQuery.value.trim().lowercase()
@@ -301,7 +312,7 @@ class ImageGalleryViewModel(
                 FilterOption.WEBP -> name.endsWith(".webp") || item.mimeType.contains("webp")
                 FilterOption.GIF -> name.endsWith(".gif") || item.mimeType.contains("gif")
                 FilterOption.HEIF -> name.endsWith(".heic") || name.endsWith(".heif")
-                FilterOption.HDR -> name.contains("hdr") || meta.notes.lowercase().contains("hdr")
+                FilterOption.HDR -> item.isHdr == true
             }
         }
 
@@ -332,6 +343,7 @@ class ImageGalleryViewModel(
             )
             loadThumbnailsFor(processed)
         }
+        return processed.size
     }
 
     private fun loadThumbnailsFor(items: List<VaultItemPayload.Image>) {
@@ -721,9 +733,10 @@ class ImageGalleryViewModel(
                         }
                     }
 
-                    // Update lastViewedAt timestamp
+                    // Update lastOpenedAt and lastViewedAt timestamps
+                    val viewedAt = System.currentTimeMillis()
                     metadataService.updateMetadata(item.metadata.id) {
-                        it.copy(lastViewedAt = System.currentTimeMillis())
+                        it.copy(lastOpenedAt = viewedAt, lastViewedAt = viewedAt)
                     }
 
                     if (!isActive || !isViewerRequestStillValid(requestGeneration, expectedVaultSessionId, item.metadata.id)) {

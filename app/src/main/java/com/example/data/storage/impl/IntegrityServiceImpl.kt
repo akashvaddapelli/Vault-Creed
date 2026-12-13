@@ -9,6 +9,7 @@ import com.example.data.storage.model.IntegrityVerificationState
 import com.example.data.storage.model.QuarantineResult
 import com.example.data.storage.model.StorageError
 import com.example.data.storage.model.VaultFileLifecycleState
+import com.example.data.vault.video.ChunkedVideoCrypto
 import java.security.MessageDigest
 import java.security.NoSuchAlgorithmException
 import java.util.Locale
@@ -122,6 +123,98 @@ class IntegrityServiceImpl(
             }
 
             val storageImpl = storageService as? StorageServiceImpl
+            val fileProbe = storageImpl?.resolvePayloadFileForRead(itemId)?.getOrNull()
+            if (storageImpl != null && fileProbe != null && ChunkedVideoCrypto.isV2File(fileProbe)) {
+                val fileSnapResult = storageImpl.readFileIntegritySnapshot(itemId)
+                val fileSnap = fileSnapResult.getOrNull() ?: run {
+                    val err = fileSnapResult.exceptionOrNull() ?: StorageError.ItemNotFound(itemId)
+                    val state = if (err is StorageError.ItemNotFound) {
+                        IntegrityVerificationState.FILE_UNAVAILABLE
+                    } else {
+                        IntegrityVerificationState.VERIFICATION_FAILED
+                    }
+                    return IntegrityCheckResult(
+                        state = state,
+                        digestMismatchDetected = false,
+                        quarantineResult = QuarantineResult.NOT_NEEDED,
+                        failureError = err
+                    )
+                }
+
+                val verifyResult = ChunkedVideoCrypto.verifyAndHashV2File(
+                    file = fileSnap.file,
+                    fileId = itemId,
+                    encryptionService = encryptionService,
+                    algorithm = canonicalAlgorithm
+                )
+                val computedChecksum = verifyResult.getOrElse { err ->
+                    return IntegrityCheckResult(
+                        state = IntegrityVerificationState.VERIFICATION_FAILED,
+                        digestMismatchDetected = false,
+                        quarantineResult = QuarantineResult.NOT_NEEDED,
+                        failureError = StorageError.CorruptedData(
+                            "Chunked decryption failure during integrity check for item $itemId",
+                            err
+                        )
+                    )
+                }
+
+                if (!SHA256_HEX_REGEX.matches(computedChecksum)) {
+                    return IntegrityCheckResult(
+                        state = IntegrityVerificationState.VERIFICATION_FAILED,
+                        digestMismatchDetected = false,
+                        quarantineResult = QuarantineResult.NOT_NEEDED,
+                        failureError = StorageError.CorruptedData(
+                            "Checksum computation produced invalid digest format during integrity check for item $itemId"
+                        )
+                    )
+                }
+
+                if (computedChecksum.equals(trimmedChecksum, ignoreCase = true)) {
+                    return IntegrityCheckResult(
+                        state = IntegrityVerificationState.VERIFIED,
+                        digestMismatchDetected = false,
+                        quarantineResult = QuarantineResult.NOT_NEEDED
+                    )
+                } else {
+                    val latestMetadata = metadataService.getMetadata(itemId).getOrNull()
+                    val metadataStillMatches = latestMetadata != null &&
+                        latestMetadata.checksum?.trim()?.equals(trimmedChecksum, ignoreCase = true) == true &&
+                        normalizeAlgorithm(latestMetadata.checksumAlgorithm) == canonicalAlgorithm
+
+                    val quarantineOp = if (!metadataStillMatches) {
+                        Result.failure(
+                            StorageError.IntegrityFailure(
+                                "Quarantine aborted for item $itemId: metadata changed during verification (stale verification)"
+                            )
+                        )
+                    } else {
+                        storageImpl.quarantineIfFileSnapshotCurrent(itemId, fileSnap)
+                    }
+
+                    return if (quarantineOp.isSuccess) {
+                        IntegrityCheckResult(
+                            state = IntegrityVerificationState.CORRUPTED,
+                            digestMismatchDetected = true,
+                            quarantineResult = QuarantineResult.QUARANTINED
+                        )
+                    } else {
+                        val qErr = quarantineOp.exceptionOrNull()
+                            ?: StorageError.StorageUnavailable("Quarantine transition failed for item $itemId")
+                        IntegrityCheckResult(
+                            state = IntegrityVerificationState.CORRUPTED_QUARANTINE_FAILED,
+                            digestMismatchDetected = true,
+                            quarantineResult = QuarantineResult.FAILED,
+                            quarantineError = qErr,
+                            failureError = StorageError.IntegrityFailure(
+                                "Checksum mismatch detected for item $itemId, but quarantine failed: ${qErr.message}",
+                                qErr
+                            )
+                        )
+                    }
+                }
+            }
+
             val snapshot: StorageServiceImpl.EncryptedPayloadSnapshot?
             val encryptedBytes: ByteArray
             if (storageImpl != null) {

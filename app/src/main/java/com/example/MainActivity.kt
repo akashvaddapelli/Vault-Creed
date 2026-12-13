@@ -18,9 +18,15 @@ import com.example.security.EnforceSecureWindowFlag
 import com.example.security.ProtectedNavigationGuard
 import com.example.security.SessionManager
 import com.example.security.runVaultIdleTimeoutLoop
+import com.example.data.model.VaultItemStatus
+import com.example.data.storage.db.VaultDatabase
+import com.example.data.storage.impl.StorageHealthServiceImpl
+import com.example.ui.dashboard.DashboardOverviewSummary
 import com.example.ui.dashboard.DashboardScreen
+import com.example.ui.health.formatBytes
 import com.example.ui.launch.DiagnosticScreen
 import com.example.ui.launch.DiagnosticViewModel
+import com.example.ui.launch.ResetAuthenticatorScreen
 import com.example.ui.onboarding.OnboardingScreen
 import com.example.ui.onboarding.OnboardingViewModel
 import com.example.ui.theme.AndroidHelperTheme
@@ -66,12 +72,15 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 enum class AppScreen {
     ONBOARDING,
     DIAGNOSTIC,
+    RESET_AUTHENTICATOR,
     DASHBOARD,
     VAULT_PIN,
     VAULT_HOME,
@@ -204,7 +213,9 @@ internal fun MainActivityContent(
                     mutableStateOf<PendingVaultDestination>(PendingVaultDestination.VaultHome)
                 }
                 var openedCategoryFromDashboardSearch by remember { mutableStateOf(false) }
+                var startNewNoteInNotesVault by remember { mutableStateOf(false) }
                 var lastDashboardSearchFilters by remember { mutableStateOf(SearchFilters()) }
+                var dashboardSummary by remember { mutableStateOf(DashboardOverviewSummary()) }
 
                 val coroutineScope = rememberCoroutineScope()
                 val isAppSessionActive by sessionManager.isApplicationSessionActive.collectAsStateWithLifecycle()
@@ -319,6 +330,36 @@ internal fun MainActivityContent(
                     }
                 }
 
+                LaunchedEffect(effectiveScreen, dbRebindEpoch, lifecycleValidationTick, isAppSessionActive) {
+                    if (effectiveScreen == AppScreen.DASHBOARD && isAppSessionActive) {
+                        val loaded = withContext(Dispatchers.IO) {
+                            runCatching {
+                                val dao = VaultDatabase.liveVaultDao(applicationContext)
+                                val healthService = StorageHealthServiceImpl(applicationContext, dao)
+                                val metrics = healthService.getStorageHealthMetrics().getOrNull()
+                                val active = dao.getAllItemsSync().filter { it.status == VaultItemStatus.ACTIVE.name }
+                                val favCount = active.count { it.isFavorite }
+                                val recentCount = active.size.coerceAtMost(10)
+                                val totalItems = metrics?.totalEncryptedItems ?: active.size
+                                val storageText = if (metrics != null) {
+                                    "${formatBytes(metrics.totalEncryptedStorageSizeBytes)} used • ${formatBytes(metrics.availableDeviceStorageBytes)} free"
+                                } else {
+                                    "Storage unavailable"
+                                }
+                                DashboardOverviewSummary(
+                                    storageSubtitle = storageText,
+                                    favoritesCount = favCount,
+                                    recentCount = recentCount,
+                                    totalVaultItems = totalItems
+                                )
+                            }.getOrNull()
+                        }
+                        if (loaded != null) {
+                            dashboardSummary = loaded
+                        }
+                    }
+                }
+
                 LaunchedEffect(isAppSessionActive) {
                     if (isAppSessionActive && (currentScreen == AppScreen.DIAGNOSTIC || currentScreen == AppScreen.ONBOARDING)) {
                         currentScreen = AppScreen.DASHBOARD
@@ -337,6 +378,7 @@ internal fun MainActivityContent(
                         } else if (effectiveScreen == AppScreen.DIAGNOSTIC) {
                             pendingVaultDestination = PendingVaultDestination.VaultHome
                             openedCategoryFromDashboardSearch = false
+                            startNewNoteInNotesVault = false
                             lastDashboardSearchFilters = SearchFilters()
                             diagnosticViewModel.checkLockoutStatus()
                         }
@@ -355,6 +397,7 @@ internal fun MainActivityContent(
                     vaultPinViewModel.resetPinState()
                     pendingVaultDestination = PendingVaultDestination.VaultHome
                     openedCategoryFromDashboardSearch = false
+                    startNewNoteInNotesVault = false
                     lastDashboardSearchFilters = SearchFilters()
                     currentScreen = AppScreen.DASHBOARD
                 }
@@ -367,6 +410,7 @@ internal fun MainActivityContent(
                     vaultPinViewModel.resetPinState()
                     pendingVaultDestination = PendingVaultDestination.VaultHome
                     openedCategoryFromDashboardSearch = false
+                    startNewNoteInNotesVault = false
                     lastDashboardSearchFilters = SearchFilters()
                     diagnosticViewModel.checkLockoutStatus()
                     currentScreen = AppScreen.DIAGNOSTIC
@@ -396,13 +440,15 @@ internal fun MainActivityContent(
                     effectiveScreen == AppScreen.VAULT_PIN ||
                     effectiveScreen == AppScreen.SETTINGS ||
                     effectiveScreen == AppScreen.STORAGE_HEALTH ||
-                    effectiveScreen == AppScreen.AUDIT_CENTER
+                    effectiveScreen == AppScreen.AUDIT_CENTER ||
+                    effectiveScreen == AppScreen.RESET_AUTHENTICATOR
 
                 BackHandler(enabled = handleBackNavigation) {
                     when (effectiveScreen) {
                         AppScreen.VAULT_CATEGORY -> navigateBackFromVaultCategory()
                         AppScreen.VAULT_HOME,
                         AppScreen.SEARCH -> lockVaultToDashboard()
+                        AppScreen.RESET_AUTHENTICATOR -> lockAppToDiagnostic()
                         AppScreen.VAULT_PIN -> {
                             vaultPinViewModel.resetPinState()
                             pendingVaultDestination = PendingVaultDestination.VaultHome
@@ -455,6 +501,28 @@ internal fun MainActivityContent(
                                         sessionManager.startApplicationSession()
                                     }
                                     currentScreen = AppScreen.DASHBOARD
+                                },
+                                onRecoveryCodeAccepted = {
+                                    currentScreen = AppScreen.RESET_AUTHENTICATOR
+                                }
+                            )
+                        }
+                        AppScreen.RESET_AUTHENTICATOR -> {
+                            val resetAuditService = remember(dbRebindEpoch) {
+                                com.example.data.storage.impl.AuditLogServiceImpl(
+                                    com.example.data.storage.db.VaultDatabase.liveAuditLogDao(applicationContext),
+                                    applicationContext
+                                )
+                            }
+                            ResetAuthenticatorScreen(
+                                securityPreferences = securityPreferences,
+                                sessionManager = sessionManager,
+                                auditLogService = resetAuditService,
+                                onResetComplete = {
+                                    currentScreen = AppScreen.DASHBOARD
+                                },
+                                onCancel = {
+                                    lockAppToDiagnostic()
                                 }
                             )
                         }
@@ -498,7 +566,8 @@ internal fun MainActivityContent(
                                 },
                                 onOpenAiAssistant = {
                                     currentScreen = AppScreen.AI_ASSISTANT
-                                }
+                                },
+                                overviewSummary = dashboardSummary
                             )
                         }
                         AppScreen.VAULT_PIN -> {
@@ -538,6 +607,7 @@ internal fun MainActivityContent(
                             VaultHomeScreen(
                                 onCategorySelected = { category ->
                                     openedCategoryFromDashboardSearch = false
+                                    startNewNoteInNotesVault = false
                                     if (sessionManager.hasValidVaultSession(securityPreferences.sessionTimeoutSeconds)) {
                                         selectedVaultCategory = category
                                         currentScreen = AppScreen.VAULT_CATEGORY
@@ -555,16 +625,34 @@ internal fun MainActivityContent(
                                     lockVaultToDashboard()
                                 },
                                 sessionManager = sessionManager,
-                                securityPreferences = securityPreferences
+                                securityPreferences = securityPreferences,
+                                onNewNoteSelected = {
+                                    openedCategoryFromDashboardSearch = false
+                                    startNewNoteInNotesVault = true
+                                    if (sessionManager.hasValidVaultSession(securityPreferences.sessionTimeoutSeconds)) {
+                                        selectedVaultCategory = VaultCategoryType.NOTES
+                                        currentScreen = AppScreen.VAULT_CATEGORY
+                                    } else {
+                                        pendingVaultDestination = PendingVaultDestination.VaultCategory(VaultCategoryType.NOTES)
+                                        vaultPinViewModel.resetPinState()
+                                        currentScreen = ProtectedNavigationGuard.resolveScreen(
+                                            requestedScreen = AppScreen.VAULT_CATEGORY,
+                                            sessionManager = sessionManager,
+                                            sessionTimeoutSeconds = securityPreferences.sessionTimeoutSeconds
+                                        )
+                                    }
+                                }
                             )
                         }
                         AppScreen.VAULT_CATEGORY -> {
                             CategoryDetailScreen(
                                 categoryType = selectedVaultCategory,
                                 onBackClicked = {
+                                    startNewNoteInNotesVault = false
                                     navigateBackFromVaultCategory()
                                 },
                                 onAuthRequired = {
+                                    startNewNoteInNotesVault = false
                                     pendingVaultDestination = PendingVaultDestination.VaultCategory(selectedVaultCategory)
                                     vaultPinViewModel.resetPinState()
                                     currentScreen = ProtectedNavigationGuard.resolveScreen(
@@ -574,7 +662,15 @@ internal fun MainActivityContent(
                                     )
                                 },
                                 sessionManagerOverride = sessionManager,
-                                securityPreferencesOverride = securityPreferences
+                                securityPreferencesOverride = securityPreferences,
+                                onNavigateToCategory = { target ->
+                                    startNewNoteInNotesVault = false
+                                    selectedVaultCategory = target
+                                },
+                                startNewNote = startNewNoteInNotesVault,
+                                onConsumedStartNewNote = {
+                                    startNewNoteInNotesVault = false
+                                }
                             )
                         }
                         AppScreen.SEARCH -> {

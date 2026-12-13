@@ -26,7 +26,8 @@ object ProtectedNavigationGuard {
         return try {
             when (requestedScreen) {
                 AppScreen.ONBOARDING,
-                AppScreen.DIAGNOSTIC -> requestedScreen
+                AppScreen.DIAGNOSTIC,
+                AppScreen.RESET_AUTHENTICATOR -> requestedScreen
 
                 AppScreen.DASHBOARD,
                 AppScreen.VAULT_PIN,

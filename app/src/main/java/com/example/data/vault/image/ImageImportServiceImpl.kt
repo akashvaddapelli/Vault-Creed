@@ -177,7 +177,9 @@ class ImageImportServiceImpl(
             width = metadata.width,
             height = metadata.height,
             orientationDegrees = metadata.orientationDegrees,
-            mimeType = metadata.mimeType
+            mimeType = metadata.mimeType,
+            isHdr = metadata.isHdr,
+            colorSpace = metadata.colorSpace
         )
 
         val saveMetaResult = (metadataService as MetadataServiceImpl).saveMetadataWithPayload(imagePayload)

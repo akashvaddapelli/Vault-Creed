@@ -70,11 +70,19 @@ data class NoteContentPayload(
                     }
                 }
             }
+            val plainText = json.optString("plainTextContent", "")
+            val parsedWordCount = if (json.has("wordCount")) {
+                json.optInt("wordCount", 0)
+            } else {
+                com.example.data.vault.note.ReadingTimeCalculator.calculateWordCount(plainText)
+            }
+            val parsedReadingTime = json.optString("readingTimeEstimate", "").takeIf { it.isNotBlank() }
+                ?: com.example.data.vault.note.ReadingTimeCalculator.formatReadingTime(parsedWordCount)
             return NoteContentPayload(
                 markdownContent = json.optString("markdownContent", ""),
-                plainTextContent = json.optString("plainTextContent", ""),
-                wordCount = json.optInt("wordCount", 0),
-                readingTimeEstimate = json.optString("readingTimeEstimate", "1 min read"),
+                plainTextContent = plainText,
+                wordCount = parsedWordCount,
+                readingTimeEstimate = parsedReadingTime,
                 colorAccent = json.optString("colorAccent", "#3B82F6"),
                 reminderPlaceholder = json.optString("reminderPlaceholder").takeIf { it.isNotEmpty() },
                 versions = versionsList

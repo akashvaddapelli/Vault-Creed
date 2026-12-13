@@ -32,7 +32,8 @@ import androidx.compose.ui.unit.sp
 @Composable
 fun DiagnosticScreen(
     viewModel: DiagnosticViewModel,
-    onSuccessAuthenticated: () -> Unit
+    onSuccessAuthenticated: () -> Unit,
+    onRecoveryCodeAccepted: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val uiState by viewModel.uiState.collectAsState()
@@ -211,6 +212,9 @@ fun DiagnosticScreen(
                     // Diagnostic Input Section
                     val isSixAsciiDigits = uiState.diagnosticCode.length == 6 &&
                         uiState.diagnosticCode.all { it in '0'..'9' }
+                    val cleanRecovery = com.example.security.RecoveryCodeManager.normalizeCode(uiState.diagnosticCode)
+                    val isRecoveryFormat = com.example.security.RecoveryCodeManager.isValidFormat(cleanRecovery)
+                    val isInputComplete = isSixAsciiDigits || isRecoveryFormat
                     OutlinedTextField(
                         value = uiState.diagnosticCode,
                         onValueChange = { viewModel.onCodeChanged(it) },
@@ -229,14 +233,15 @@ fun DiagnosticScreen(
                             }
                         },
                         keyboardOptions = KeyboardOptions(
-                            keyboardType = KeyboardType.Number,
+                            keyboardType = KeyboardType.Ascii,
                             imeAction = ImeAction.Done
                         ),
                         keyboardActions = KeyboardActions(
                             onDone = {
-                                if (isSixAsciiDigits && !uiState.isVerifying) {
+                                if (isInputComplete && !uiState.isVerifying) {
                                     viewModel.verifyDiagnosticCode(
                                         onSuccess = onSuccessAuthenticated,
+                                        onRecoveryAccepted = onRecoveryCodeAccepted,
                                         onFailure = {
                                             (context as? Activity)?.finishAffinity()
                                         }
@@ -262,12 +267,13 @@ fun DiagnosticScreen(
                         onClick = {
                             viewModel.verifyDiagnosticCode(
                                 onSuccess = onSuccessAuthenticated,
+                                onRecoveryAccepted = onRecoveryCodeAccepted,
                                 onFailure = {
                                     (context as? Activity)?.finishAffinity()
                                 }
                             )
                         },
-                        enabled = isSixAsciiDigits && !uiState.isVerifying,
+                        enabled = isInputComplete && !uiState.isVerifying,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(50.dp)

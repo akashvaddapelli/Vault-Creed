@@ -2,14 +2,16 @@ package com.example.data.vault.image
 
 import android.content.Context
 import android.graphics.BitmapFactory
+import android.graphics.ColorSpace
 import android.media.ExifInterface
 import android.net.Uri
+import android.os.Build
 import android.provider.OpenableColumns
 import com.example.data.vault.image.model.ExtractedImageMetadata
 
 /**
  * Extract safe structural image metadata from an Android Content Uri.
- * Strictly extracts width, height, orientation, mime type, size, and display name.
+ * Strictly extracts width, height, orientation, mime type, size, color space/HDR flag, and display name.
  * Personal EXIF information (e.g. GPS coordinates, camera serial numbers, user tags) is deliberately omitted to uphold privacy.
  */
 class ImageMetadataExtractor(private val context: Context) {
@@ -40,11 +42,28 @@ class ImageMetadataExtractor(private val context: Context) {
 
             var width = 0
             var height = 0
+            var colorSpaceName: String? = null
+            var isHdr: Boolean? = null
             contentResolver.openInputStream(uri)?.use { stream ->
                 val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 BitmapFactory.decodeStream(stream, null, options)
                 width = options.outWidth
                 height = options.outHeight
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    val cs = options.outColorSpace
+                    if (cs != null) {
+                        colorSpaceName = cs.name
+                        isHdr = when {
+                            Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
+                                (cs == ColorSpace.get(ColorSpace.Named.BT2020_HLG) ||
+                                    cs == ColorSpace.get(ColorSpace.Named.BT2020_PQ)) -> true
+                            cs.name.contains("HLG", ignoreCase = true) ||
+                                cs.name.contains("PQ", ignoreCase = true) ||
+                                cs.name.contains("HDR", ignoreCase = true) -> true
+                            else -> false
+                        }
+                    }
+                }
             }
 
             if (sizeBytes == 0L) {
@@ -83,7 +102,9 @@ class ImageMetadataExtractor(private val context: Context) {
                     height = height,
                     orientationDegrees = orientationDegrees,
                     dateCreated = now,
-                    dateModified = now
+                    dateModified = now,
+                    isHdr = isHdr,
+                    colorSpace = colorSpaceName
                 )
             )
         } catch (e: Exception) {
