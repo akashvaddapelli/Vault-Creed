@@ -33,7 +33,8 @@ class VideoImportServiceImpl(
     private val metadataService: MetadataService,
     private val integrityService: IntegrityService,
     private val thumbnailService: ThumbnailService,
-    private val auditLogService: AuditLogService? = null
+    private val auditLogService: AuditLogService? = null,
+    private val webVaultSyncCoordinator: com.example.data.webvault.WebVaultSyncCoordinator? = null
 ) : VideoImportService {
 
     private class DuplicateVideoDetectedException(
@@ -260,6 +261,8 @@ class VideoImportServiceImpl(
                 description = "Successfully imported video '$displayTitle' (${extractedMeta.width}x${extractedMeta.height}, ${extractedMeta.durationMs / 1000}s)",
                 severity = AuditLogSeverity.INFO
             )
+
+            webVaultSyncCoordinator?.enqueueUpload(itemId)
 
             VideoImportResult.Success(videoPayload)
         } catch (e: Exception) {

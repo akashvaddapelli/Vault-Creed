@@ -2,9 +2,11 @@ package com.example.data.storage.impl
 
 import android.content.Context
 import android.os.StatFs
+import com.example.data.model.VaultCategoryType
 import com.example.data.model.VaultItemStatus
 import com.example.data.storage.contract.StorageHealthService
 import com.example.data.storage.db.VaultDao
+import com.example.data.storage.db.VaultLegacyClassifier
 import com.example.data.storage.model.StorageHealthMetrics
 import com.example.data.storage.model.StorageHealthStatus
 import com.example.data.storage.model.VaultFileLifecycleState
@@ -40,8 +42,12 @@ class StorageHealthServiceImpl(
         return try {
             RestoreRecoveryManager.ensureReconciledOrThrow(context.applicationContext)
             val allEntities = vaultDao.getAllItemsSync()
-            val activeEntities = allEntities.filter { it.status == VaultItemStatus.ACTIVE.name }
-            val quarantinedEntities = allEntities.filter { it.status == VaultFileLifecycleState.QUARANTINED.name }
+            val hasEmailRows = allEntities.any { it.category == VaultCategoryType.EMAILS.name }
+            val visibleEntities = allEntities.filterNot {
+                VaultLegacyClassifier.isHiddenFromPrimaryVaultViews(it, hasEmailRows)
+            }
+            val activeEntities = visibleEntities.filter { it.status == VaultItemStatus.ACTIVE.name }
+            val quarantinedEntities = visibleEntities.filter { it.status == VaultFileLifecycleState.QUARANTINED.name }
             val allDbIds = allEntities.map { it.id }.toSet()
 
             // Index actual encrypted payload files across vault/ (including vault/temp/, trash/, quarantine/, and legacy subdirs)
@@ -64,7 +70,7 @@ class StorageHealthServiceImpl(
 
             val unindexedDiskActiveCount = diskActiveItemIds.count { it !in allDbIds }
             val totalEncryptedItems = activeEntities.size + unindexedDiskActiveCount
-            val totalMetadataRecords = allEntities.size
+            val totalMetadataRecords = visibleEntities.size
 
             val trashSize = getDirectorySizeBytes("trash")
             val quarantineSize = getDirectorySizeBytes("quarantine")

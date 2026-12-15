@@ -6,6 +6,7 @@ import com.example.data.model.VaultItemStatus
 import com.example.data.storage.contract.StorageStatisticsService
 import com.example.data.storage.db.VaultDao
 import com.example.data.storage.db.VaultItemEntity
+import com.example.data.storage.db.VaultLegacyClassifier
 import com.example.data.storage.model.CategoryStatistics
 import com.example.data.storage.model.VaultStorageStatistics
 import java.io.File
@@ -43,13 +44,17 @@ class StorageStatisticsServiceImpl(
     override suspend fun getVaultStatistics(): Result<VaultStorageStatistics> {
         return try {
             val allEntities = vaultDao.getAllItemsSync()
+            val hasEmailRows = allEntities.any { it.category == VaultCategoryType.EMAILS.name }
+            val visibleEntities = allEntities.filterNot {
+                VaultLegacyClassifier.isHiddenFromPrimaryVaultViews(it, hasEmailRows)
+            }
             val diskSizes = indexPayloadSizes()
-            val totalItemCount = allEntities.size
-            val totalSizeBytes = allEntities.sumOf { sizeForEntity(it, diskSizes) }
+            val totalItemCount = visibleEntities.size
+            val totalSizeBytes = visibleEntities.sumOf { sizeForEntity(it, diskSizes) }
             val averageSizeBytes = if (totalItemCount > 0) totalSizeBytes / totalItemCount else 0L
-            val lastModified = allEntities.maxOfOrNull { it.modifiedAt }
+            val lastModified = visibleEntities.maxOfOrNull { it.modifiedAt }
 
-            val globalVersionDist = allEntities.groupingBy { it.securityProfileVersion }.eachCount()
+            val globalVersionDist = visibleEntities.groupingBy { it.securityProfileVersion }.eachCount()
 
             val categoriesToCompute = listOf(
                 VaultCategoryType.IMAGES.name,
@@ -66,7 +71,7 @@ class StorageStatisticsServiceImpl(
 
             val categoryMap = mutableMapOf<String, CategoryStatistics>()
             categoriesToCompute.forEach { catName ->
-                categoryMap[catName] = computeForCategory(catName, allEntities, diskSizes)
+                categoryMap[catName] = computeForCategory(catName, visibleEntities, diskSizes)
             }
 
             Result.success(
@@ -87,8 +92,12 @@ class StorageStatisticsServiceImpl(
     override suspend fun getCategoryStatistics(categoryName: String): Result<CategoryStatistics> {
         return try {
             val allEntities = vaultDao.getAllItemsSync()
+            val hasEmailRows = allEntities.any { it.category == VaultCategoryType.EMAILS.name }
+            val visibleEntities = allEntities.filterNot {
+                VaultLegacyClassifier.isHiddenFromPrimaryVaultViews(it, hasEmailRows)
+            }
             val diskSizes = indexPayloadSizes()
-            Result.success(computeForCategory(categoryName, allEntities, diskSizes))
+            Result.success(computeForCategory(categoryName, visibleEntities, diskSizes))
         } catch (e: Exception) {
             Result.failure(e)
         }

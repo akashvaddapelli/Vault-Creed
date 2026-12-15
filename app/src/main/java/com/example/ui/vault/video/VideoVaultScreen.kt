@@ -69,6 +69,13 @@ fun VideoVaultScreen(
     var isSearchActive by remember { mutableStateOf(false) }
     var isSortMenuExpanded by remember { mutableStateOf(false) }
 
+    val settingsViewModel: com.example.ui.settings.SettingsViewModel = androidx.lifecycle.viewmodel.compose.viewModel(
+        factory = com.example.ui.settings.SettingsViewModel.Factory(context.applicationContext)
+    )
+    val gridSize by settingsViewModel.gridSize.collectAsState()
+    val requirePinSensitive by settingsViewModel.requirePinForSensitive.collectAsState()
+    var pendingExportVideo by remember { mutableStateOf<VaultItemPayload.Video?>(null) }
+
     BackHandler(enabled = (isSelectionMode || isSearchActive) && activePlayingItem == null) {
         if (isSelectionMode) {
             viewModel.clearSelection()
@@ -125,7 +132,7 @@ fun VideoVaultScreen(
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = if (tabMode == VideoTabMode.SECURE_TRASH) "Video Trash" else "Video Vault",
+                                text = if (tabMode == VideoTabMode.SECURE_TRASH) "Recently deleted" else "Video Vault",
                                 style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
                             )
                         }
@@ -229,7 +236,7 @@ fun VideoVaultScreen(
                 Tab(
                     selected = tabMode == VideoTabMode.SECURE_TRASH,
                     onClick = { viewModel.setTabMode(VideoTabMode.SECURE_TRASH) },
-                    text = { Text("Secure Trash (${trashedVideos.size})") },
+                    text = { Text("Recently deleted (${trashedVideos.size})") },
                     icon = { Icon(imageVector = Icons.Default.Delete, contentDescription = null) },
                     modifier = Modifier.testTag("video_trash_tab")
                 )
@@ -381,7 +388,7 @@ fun VideoVaultScreen(
             } else {
                 if (isGridView) {
                     LazyVerticalGrid(
-                        columns = GridCells.Adaptive(minSize = 160.dp),
+                        columns = GridCells.Fixed(com.example.ui.settings.SettingsViewModel.computeColumnCount(gridSize)),
                         contentPadding = PaddingValues(16.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -495,7 +502,7 @@ fun VideoVaultScreen(
             title = {
                 Text(
                     when (dialogType) {
-                        VideoConfirmationType.MOVE_TO_TRASH -> "Move to Secure Trash?"
+                        VideoConfirmationType.MOVE_TO_TRASH -> "Move to Recently deleted?"
                         VideoConfirmationType.PERMANENT_DELETE -> "Delete Permanently?"
                         VideoConfirmationType.RESTORE -> "Restore Videos?"
                     }
@@ -504,7 +511,7 @@ fun VideoVaultScreen(
             text = {
                 Text(
                     when (dialogType) {
-                        VideoConfirmationType.MOVE_TO_TRASH -> "Selected ${selectedItems.size} video(s) will be moved to Secure Trash. You can restore them anytime before retention expiry."
+                        VideoConfirmationType.MOVE_TO_TRASH -> "Selected ${selectedItems.size} video(s) will be moved to Recently deleted for 30 days. You can restore them anytime before expiry."
                         VideoConfirmationType.PERMANENT_DELETE -> "Selected ${selectedItems.size} video(s) will be permanently purged from encrypted storage. This action CANNOT be undone."
                         VideoConfirmationType.RESTORE -> "Restore ${selectedItems.size} video(s) back to the Active Video Vault?"
                     }
@@ -522,7 +529,7 @@ fun VideoVaultScreen(
                 ) {
                     Text(
                         when (dialogType) {
-                            VideoConfirmationType.MOVE_TO_TRASH -> "Move to Trash"
+                            VideoConfirmationType.MOVE_TO_TRASH -> "Move"
                             VideoConfirmationType.PERMANENT_DELETE -> "Delete Forever"
                             VideoConfirmationType.RESTORE -> "Restore"
                         },
@@ -590,8 +597,29 @@ fun VideoVaultScreen(
             auditLogService = viewModel.auditLogService,
             sessionManager = viewModel.sessionManager,
             onClose = { viewModel.closeVideoPlayer() },
-            onExportRequested = { viewModel.exportVideo(context, payload) },
+            onExportRequested = {
+                if (requirePinSensitive) {
+                    pendingExportVideo = payload
+                } else {
+                    viewModel.exportVideo(context, payload)
+                }
+            },
             onRegisterPlayerCleanup = { cleanup -> viewModel.registerActivePlayerCleanup(cleanup) }
+        )
+    }
+
+    if (pendingExportVideo != null) {
+        com.example.ui.vault.VerifyVaultPinDialog(
+            title = "Verify Vault PIN",
+            subtitle = "Enter your Vault PIN to confirm exporting video.",
+            onDismiss = { pendingExportVideo = null },
+            onPinVerified = {
+                val toExport = pendingExportVideo
+                pendingExportVideo = null
+                if (toExport != null) {
+                    viewModel.exportVideo(context, toExport)
+                }
+            }
         )
     }
 }
@@ -630,7 +658,7 @@ private fun EmptyVideoVaultState(
             Spacer(modifier = Modifier.height(16.dp))
 
             Text(
-                text = if (searchQuery.isNotBlank()) "No Matching Videos Found" else if (isTrashTab) "Secure Trash Empty" else "No Videos Stored",
+                text = if (searchQuery.isNotBlank()) "No Matching Videos Found" else if (isTrashTab) "Recently deleted is empty" else "No Videos Stored",
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                 color = MaterialTheme.colorScheme.onBackground
             )
@@ -638,7 +666,7 @@ private fun EmptyVideoVaultState(
             Spacer(modifier = Modifier.height(4.dp))
 
             Text(
-                text = if (searchQuery.isNotBlank()) "Try broadening your search query or filter." else if (isTrashTab) "Deleted videos will appear here temporarily before permanent purge." else "Import MP4, MKV, MOV, AVI, or WEBM videos to protect them with hardware-backed AES-256 encryption.",
+                text = if (searchQuery.isNotBlank()) "Try broadening your search query or filter." else if (isTrashTab) "Deleted videos stay in Recently deleted for 30 days before permanent purge." else "Import MP4, MKV, MOV, AVI, or WEBM videos to protect them with hardware-backed AES-256 encryption.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center

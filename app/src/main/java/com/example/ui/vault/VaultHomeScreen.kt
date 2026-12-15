@@ -28,6 +28,7 @@ import com.example.data.storage.contract.StorageHealthService
 import com.example.data.storage.db.VaultDao
 import com.example.data.storage.db.VaultDatabase
 import com.example.data.storage.db.VaultItemEntity
+import com.example.data.storage.db.VaultLegacyClassifier
 import com.example.data.storage.impl.StorageHealthServiceImpl
 import com.example.data.storage.model.StorageHealthMetrics
 import com.example.security.EnforceSecureWindowFlag
@@ -79,7 +80,10 @@ fun VaultHomeScreen(
             dao.getItemsByStatus(VaultItemStatus.ACTIVE.name)
                 .catch { emit(emptyList()) }
                 .collectLatest { items ->
-                    activeItems = items
+                    val hasEmailRows = items.any { it.category == VaultCategoryType.EMAILS.name }
+                    activeItems = items.filterNot {
+                        VaultLegacyClassifier.isHiddenFromPrimaryVaultViews(it, hasEmailRows)
+                    }
                 }
         }
     }

@@ -106,7 +106,7 @@ fun NotesVaultScreen(
             CenterAlignedTopAppBar(
                 title = {
                     Text(
-                        if (isTrashMode) "Secure Notes Trash" else "Secure Notes Vault",
+                        if (isTrashMode) "Recently deleted" else "Secure Notes Vault",
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
                     )
                 },
@@ -122,7 +122,7 @@ fun NotesVaultScreen(
                     IconButton(onClick = { viewModel.setTrashMode(!isTrashMode) }) {
                         Icon(
                             imageVector = if (isTrashMode) Icons.Default.Inventory else Icons.Default.Delete,
-                            contentDescription = if (isTrashMode) "Active Notes" else "Trash Bin",
+                            contentDescription = if (isTrashMode) "Active Notes" else "Recently deleted",
                             tint = if (isTrashMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
                         )
                     }
@@ -288,7 +288,7 @@ fun NotesVaultScreen(
                         )
                         Spacer(modifier = Modifier.height(16.dp))
                         Text(
-                            text = if (isTrashMode) "Trash is empty." else "No notes found.",
+                            text = if (isTrashMode) "Recently deleted is empty." else "No notes found.",
                             style = MaterialTheme.typography.bodyLarge,
                             color = MaterialTheme.colorScheme.outline
                         )

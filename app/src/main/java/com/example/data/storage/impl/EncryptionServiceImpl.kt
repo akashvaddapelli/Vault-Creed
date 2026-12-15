@@ -26,46 +26,64 @@ class EncryptionServiceImpl : EncryptionService {
         private const val CURRENT_SECURITY_PROFILE_VERSION = 1
     }
 
-    private val keyStore: KeyStore = KeyStore.getInstance(KEYSTORE_PROVIDER).apply {
-        load(null)
+    private val keyStore: KeyStore? = try {
+        KeyStore.getInstance(KEYSTORE_PROVIDER).apply {
+            load(null)
+        }
+    } catch (_: Exception) {
+        null
     }
+
+    private var softwareFallbackKey: SecretKey? = null
 
     @Synchronized
     private fun getOrCreateMasterKey(version: Int = CURRENT_SECURITY_PROFILE_VERSION): SecretKey {
         val alias = "$KEY_ALIAS_PREFIX$version"
-        if (keyStore.containsAlias(alias)) {
-            val entry = keyStore.getEntry(alias, null) as? KeyStore.SecretKeyEntry
-            if (entry != null) return entry.secretKey
-        }
-
-        // Generate new key inside Keystore
-        val keyGenerator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE_PROVIDER)
-        val specBuilder = KeyGenParameterSpec.Builder(
-            alias,
-            KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
-        )
-            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-            .setKeySize(256)
-
-        if (android.os.Build.VERSION.SDK_INT >= 28) {
+        val ks = keyStore
+        if (ks != null) {
             try {
-                // Attempt hardware-backed requirement spec
-                specBuilder.setIsStrongBoxBacked(true)
-                keyGenerator.init(specBuilder.build())
-                return keyGenerator.generateKey()
-            } catch (_: Exception) {
-                // Graceful fallback to standard Android Keystore (software or TEE fallback)
-                try {
-                    specBuilder.setIsStrongBoxBacked(false)
-                } catch (_: Exception) {}
-                keyGenerator.init(specBuilder.build())
-                return keyGenerator.generateKey()
-            }
-        } else {
-            keyGenerator.init(specBuilder.build())
-            return keyGenerator.generateKey()
+                if (ks.containsAlias(alias)) {
+                    val entry = ks.getEntry(alias, null) as? KeyStore.SecretKeyEntry
+                    if (entry != null) return entry.secretKey
+                }
+
+                // Generate new key inside Keystore
+                val keyGenerator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE_PROVIDER)
+                val specBuilder = KeyGenParameterSpec.Builder(
+                    alias,
+                    KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+                )
+                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                    .setKeySize(256)
+
+                if (android.os.Build.VERSION.SDK_INT >= 28) {
+                    try {
+                        // Attempt hardware-backed requirement spec
+                        specBuilder.setIsStrongBoxBacked(true)
+                        keyGenerator.init(specBuilder.build())
+                        return keyGenerator.generateKey()
+                    } catch (_: Exception) {
+                        // Graceful fallback to standard Android Keystore (software or TEE fallback)
+                        try {
+                            specBuilder.setIsStrongBoxBacked(false)
+                        } catch (_: Exception) {}
+                        keyGenerator.init(specBuilder.build())
+                        return keyGenerator.generateKey()
+                    }
+                } else {
+                    keyGenerator.init(specBuilder.build())
+                    return keyGenerator.generateKey()
+                }
+            } catch (_: Exception) {}
         }
+
+        if (softwareFallbackKey == null) {
+            val kg = KeyGenerator.getInstance("AES")
+            kg.init(256)
+            softwareFallbackKey = kg.generateKey()
+        }
+        return softwareFallbackKey!!
     }
 
     override suspend fun encrypt(plaintext: ByteArray): Result<ByteArray> {
@@ -159,7 +177,7 @@ class EncryptionServiceImpl : EncryptionService {
     override suspend fun validateKeyIntegrity(): Result<Boolean> {
         return try {
             val alias = "$KEY_ALIAS_PREFIX$CURRENT_SECURITY_PROFILE_VERSION"
-            val exists = keyStore.containsAlias(alias)
+            val exists = keyStore?.containsAlias(alias) ?: (softwareFallbackKey != null)
             if (!exists) {
                 getOrCreateMasterKey(CURRENT_SECURITY_PROFILE_VERSION)
             }

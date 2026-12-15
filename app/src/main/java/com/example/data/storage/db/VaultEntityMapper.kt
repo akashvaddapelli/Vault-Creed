@@ -79,6 +79,13 @@ object VaultEntityMapper {
                 }
                 null -> {}
             }
+            if (item.isVersionSnapshot || item.status == VaultItemStatus.VERSION_SNAPSHOT) {
+                put("isVersionSnapshot", true)
+            }
+            item.parentNoteId?.takeIf { it.isNotBlank() }?.let { put("parentNoteId", it) }
+            item.parentEmailId?.takeIf { it.isNotBlank() }?.let { put("parentEmailId", it) }
+            item.driveFileId?.takeIf { it.isNotBlank() }?.let { put("driveFileId", it) }
+            item.deletedAt?.let { put("deletedAt", it) }
         }.toString()
 
         val tagsJsonArray = JSONArray().apply {
@@ -98,6 +105,12 @@ object VaultEntityMapper {
             item.permissions.forEach { perm -> put(perm.name) }
         }.toString()
 
+        val effectiveStatus = if (item.isVersionSnapshot) {
+            VaultItemStatus.VERSION_SNAPSHOT
+        } else {
+            item.status
+        }
+
         return VaultItemEntity(
             id = item.id,
             title = item.title,
@@ -109,7 +122,7 @@ object VaultEntityMapper {
             isPinned = item.isPinned,
             sizeBytes = item.sizeBytes,
             securityProfileVersion = item.securityProfileVersion,
-            status = item.status.name,
+            status = effectiveStatus.name,
             version = item.version,
             notes = item.notes,
             description = item.description,
@@ -160,16 +173,41 @@ object VaultEntityMapper {
             }
         } catch (_: Exception) {}
 
-        val categoryEnum = try {
+        val payloadJson = VaultLegacyClassifier.parseJsonSafely(entity.payloadMetadataJson)
+        val parentEmailId = payloadJson.optString("parentEmailId").takeIf { it.isNotBlank() }
+        val isSnapshot = VaultLegacyClassifier.isNoteVersionSnapshot(entity)
+        val parentNoteId = if (isSnapshot) {
+            VaultLegacyClassifier.inferParentNoteId(entity.id, payloadJson)
+        } else {
+            payloadJson.optString("parentNoteId").takeIf { it.isNotBlank() }
+        }
+
+        val parsedCategory = try {
             VaultCategoryType.valueOf(entity.category)
         } catch (_: Exception) {
             VaultCategoryType.CUSTOM
         }
+        val categoryEnum = if (parentEmailId != null && parsedCategory == VaultCategoryType.DOCUMENTS && entity.payloadType == "GENERIC") {
+            VaultCategoryType.EMAIL_ATTACHMENT
+        } else {
+            parsedCategory
+        }
 
-        val statusEnum = try {
-            VaultItemStatus.valueOf(entity.status)
-        } catch (_: Exception) {
-            VaultItemStatus.ACTIVE
+        val statusEnum = if (isSnapshot) {
+            VaultItemStatus.VERSION_SNAPSHOT
+        } else {
+            try {
+                VaultItemStatus.valueOf(entity.status)
+            } catch (_: Exception) {
+                VaultItemStatus.ACTIVE
+            }
+        }
+
+        val driveFileId = payloadJson.optString("driveFileId").takeIf { it.isNotBlank() }
+        val deletedAt = if (payloadJson.has("deletedAt") && !payloadJson.isNull("deletedAt")) {
+            payloadJson.optLong("deletedAt").takeIf { it > 0L }
+        } else {
+            null
         }
 
         return BaseVaultItem(
@@ -198,7 +236,12 @@ object VaultEntityMapper {
             lastOpenedAt = entity.lastOpenedAt,
             lastViewedAt = entity.lastViewedAt,
             lastExportedAt = entity.lastExportedAt,
-            permissions = if (permissionsList.isEmpty()) listOf(VaultPermission.OWNER) else permissionsList
+            permissions = if (permissionsList.isEmpty()) listOf(VaultPermission.OWNER) else permissionsList,
+            isVersionSnapshot = isSnapshot,
+            parentNoteId = parentNoteId,
+            parentEmailId = parentEmailId,
+            driveFileId = driveFileId,
+            deletedAt = deletedAt
         )
     }
 

@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import com.example.ui.settings.RestoreRecoveryManager
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -17,9 +19,10 @@ import kotlinx.coroutines.flow.flatMapLatest
         VaultItemEntity::class,
         TagEntity::class,
         RecentActivityEntity::class,
-        AuditLogEntity::class
+        AuditLogEntity::class,
+        WebVaultSyncJobEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = true
 )
 abstract class VaultDatabase : RoomDatabase() {
@@ -27,6 +30,7 @@ abstract class VaultDatabase : RoomDatabase() {
     abstract fun tagDao(): TagDao
     abstract fun recentActivityDao(): RecentActivityDao
     abstract fun auditLogDao(): AuditLogDao
+    abstract fun webVaultSyncJobDao(): WebVaultSyncJobDao
 
     companion object {
         @Volatile
@@ -48,15 +52,50 @@ abstract class VaultDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_1_2: Migration = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `webvault_sync_jobs` (
+                        `id` TEXT NOT NULL,
+                        `itemId` TEXT NOT NULL,
+                        `driveFileId` TEXT,
+                        `operation` TEXT NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `indexUpdated` INTEGER NOT NULL,
+                        `attempts` INTEGER NOT NULL,
+                        `lastError` TEXT,
+                        `createdAt` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_webvault_sync_jobs_itemId` ON `webvault_sync_jobs` (`itemId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_webvault_sync_jobs_status` ON `webvault_sync_jobs` (`status`)")
+            }
+        }
+
+        internal fun legacyMigrationCallback(): RoomDatabase.Callback = object : RoomDatabase.Callback() {
+            override fun onOpen(db: SupportSQLiteDatabase) {
+                super.onOpen(db)
+                VaultLegacyClassifier.migrateLegacyVaultItems(db)
+            }
+        }
+
         private fun getInstanceInternal(appContext: Context): VaultDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
                     appContext,
                     VaultDatabase::class.java,
                     "vault_metadata.db"
-                ).build().also { instance ->
-                    INSTANCE = instance
-                }
+                )
+                    .addMigrations(MIGRATION_1_2)
+                    .addCallback(legacyMigrationCallback())
+                    .build()
+                    .also { instance ->
+                        INSTANCE = instance
+                    }
             }
         }
 
@@ -136,6 +175,39 @@ abstract class VaultDatabase : RoomDatabase() {
 
                 override suspend fun clearAllLogs(): Int =
                     getInstance(appContext).auditLogDao().clearAllLogs()
+            }
+        }
+
+        @OptIn(ExperimentalCoroutinesApi::class)
+        fun liveWebVaultSyncJobDao(context: Context): WebVaultSyncJobDao {
+            val appContext = context.applicationContext
+            return object : WebVaultSyncJobDao {
+                override suspend fun getActiveJobsSync(): List<WebVaultSyncJobEntity> =
+                    getInstance(appContext).webVaultSyncJobDao().getActiveJobsSync()
+
+                override fun observePendingCount(): Flow<Int> =
+                    databaseEpoch.flatMapLatest { getInstance(appContext).webVaultSyncJobDao().observePendingCount() }
+
+                override fun observeWaitingServerUpdateCount(): Flow<Int> =
+                    databaseEpoch.flatMapLatest { getInstance(appContext).webVaultSyncJobDao().observeWaitingServerUpdateCount() }
+
+                override suspend fun getJobsForItemSync(itemId: String): List<WebVaultSyncJobEntity> =
+                    getInstance(appContext).webVaultSyncJobDao().getJobsForItemSync(itemId)
+
+                override suspend fun upsertJob(job: WebVaultSyncJobEntity) =
+                    getInstance(appContext).webVaultSyncJobDao().upsertJob(job)
+
+                override suspend fun deleteActiveJobsForItem(itemId: String): Int =
+                    getInstance(appContext).webVaultSyncJobDao().deleteActiveJobsForItem(itemId)
+
+                override suspend fun deleteJobById(id: String) =
+                    getInstance(appContext).webVaultSyncJobDao().deleteJobById(id)
+
+                override suspend fun deleteCompletedJobs(): Int =
+                    getInstance(appContext).webVaultSyncJobDao().deleteCompletedJobs()
+
+                override suspend fun clearAllJobs(): Int =
+                    getInstance(appContext).webVaultSyncJobDao().clearAllJobs()
             }
         }
     }

@@ -115,7 +115,9 @@ class NoteImportServiceImpl(
                         id = previousVersionRef,
                         title = "Version ${existingMeta.version} of $title",
                         category = VaultCategoryType.NOTES,
-                        status = VaultItemStatus.ACTIVE
+                        status = VaultItemStatus.VERSION_SNAPSHOT,
+                        isVersionSnapshot = true,
+                        parentNoteId = itemId
                     )
                 )
                 storageRepository.saveItem(prevVersionPayload, existingBytes)

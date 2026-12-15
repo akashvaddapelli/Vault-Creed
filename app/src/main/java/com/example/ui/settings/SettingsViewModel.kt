@@ -6,6 +6,7 @@ import androidx.annotation.RequiresApi
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.example.BuildConfig
 import com.example.data.SecurityPreferences
 import com.example.data.storage.contract.AuditLogService
 import com.example.data.storage.db.VaultDatabase
@@ -13,6 +14,8 @@ import com.example.data.storage.impl.AuditLogServiceImpl
 import com.example.data.storage.impl.StorageServiceImpl
 import com.example.data.storage.model.AuditEventType
 import com.example.data.storage.model.AuditLogSeverity
+import com.example.data.webvault.WebVaultSyncCoordinator
+import com.example.data.webvault.WebVaultSyncUiState
 import com.example.domain.PinValidator
 import com.example.security.PinHasher
 import com.example.security.RecoveryCodeManager
@@ -21,6 +24,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -56,8 +60,31 @@ class SettingsViewModel(
     private val securityPreferences: SecurityPreferences,
     private val auditLogService: AuditLogService? = null,
     private val auditLogServiceProvider: (() -> AuditLogService?)? = null,
-    private val backupRestoreManager: BackupRestoreManager = BackupRestoreManager(context)
+    private val backupRestoreManager: BackupRestoreManager = BackupRestoreManager(context),
+    private val webVaultSyncCoordinator: WebVaultSyncCoordinator? = null
 ) : ViewModel() {
+
+    companion object {
+        fun computeDarkTheme(appTheme: String, systemDark: Boolean): Boolean {
+            return when (appTheme.uppercase(java.util.Locale.ROOT)) {
+                "LIGHT" -> false
+                "DARK" -> true
+                else -> systemDark
+            }
+        }
+
+        fun computeColumnCount(gridSize: Int): Int {
+            return gridSize.coerceIn(2, 5)
+        }
+
+        fun computeClipboardDelayMs(timeoutSeconds: Int): Long {
+            return if (timeoutSeconds <= 0) 0L else timeoutSeconds * 1000L
+        }
+
+        fun isSensitiveActionAllowed(requirePin: Boolean, isPinVerified: Boolean): Boolean {
+            return !requirePin || isPinVerified
+        }
+    }
 
     private val _autoLockTimeout = MutableStateFlow(securityPreferences.autoLockTimeoutSeconds)
     val autoLockTimeout = _autoLockTimeout.asStateFlow()
@@ -85,6 +112,30 @@ class SettingsViewModel(
 
     private val _isCachePurgeInProgress = MutableStateFlow(false)
     val isCachePurgeInProgress = _isCachePurgeInProgress.asStateFlow()
+
+    private val _fallbackWebVaultSyncState = MutableStateFlow(
+        WebVaultSyncUiState(hasApiKey = BuildConfig.WEB_FIREBASE_API_KEY.isNotBlank())
+    )
+    val webVaultSyncState: StateFlow<WebVaultSyncUiState> =
+        webVaultSyncCoordinator?.uiState ?: _fallbackWebVaultSyncState.asStateFlow()
+
+    private val preferenceChangeListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
+        _autoLockTimeout.value = securityPreferences.autoLockTimeoutSeconds
+        _sessionTimeout.value = securityPreferences.sessionTimeoutSeconds
+        _clipboardClearTimeout.value = securityPreferences.clipboardClearTimeoutSeconds
+        _appTheme.value = securityPreferences.appTheme
+        _gridSize.value = securityPreferences.gridSize
+        _requirePinForSensitive.value = securityPreferences.requirePinForSensitive
+    }
+
+    init {
+        securityPreferences.registerOnChangeListener(preferenceChangeListener)
+    }
+
+    override fun onCleared() {
+        securityPreferences.unregisterOnChangeListener(preferenceChangeListener)
+        super.onCleared()
+    }
 
     private fun resolveAuditLogService(): AuditLogService? {
         return auditLogServiceProvider?.invoke() ?: auditLogService
@@ -118,6 +169,43 @@ class SettingsViewModel(
     fun saveRequirePinForSensitive(required: Boolean) {
         securityPreferences.requirePinForSensitive = required
         _requirePinForSensitive.value = required
+    }
+
+    fun refreshWebVaultSyncFlags() {
+        webVaultSyncCoordinator?.refreshUiFlags()
+    }
+
+    fun connectWebVault(
+        email: String,
+        passwordChars: CharArray,
+        passphraseChars: CharArray,
+        onComplete: (Result<Unit>) -> Unit
+    ) {
+        val coordinator = webVaultSyncCoordinator
+        if (coordinator == null) {
+            passwordChars.fill('\u0000')
+            passphraseChars.fill('\u0000')
+            onComplete(Result.failure(IllegalStateException("Website Drive sync unavailable.")))
+            return
+        }
+        viewModelScope.launch {
+            val result = coordinator.connect(email, passwordChars, passphraseChars)
+            onComplete(result)
+        }
+    }
+
+    fun syncWebVaultNow() {
+        val coordinator = webVaultSyncCoordinator ?: return
+        viewModelScope.launch {
+            coordinator.runPendingSync()
+        }
+    }
+
+    fun disconnectWebVault() {
+        val coordinator = webVaultSyncCoordinator ?: return
+        viewModelScope.launch {
+            coordinator.disconnect()
+        }
     }
 
     fun clearCaches(): Result<Unit> {
@@ -803,7 +891,8 @@ class SettingsViewModel(
                 securityPreferences = securityPreferences,
                 auditLogServiceProvider = {
                     AuditLogServiceImpl(VaultDatabase.liveAuditLogDao(appContext), appContext)
-                }
+                },
+                webVaultSyncCoordinator = WebVaultSyncCoordinator.getInstance(appContext)
             ) as T
         }
     }

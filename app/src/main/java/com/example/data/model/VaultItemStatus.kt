@@ -9,7 +9,8 @@ enum class VaultItemStatus {
     ACTIVE,
     ARCHIVED,
     TRASHED,
-    PENDING_SYNC
+    PENDING_SYNC,
+    VERSION_SNAPSHOT
 }
 
 /**

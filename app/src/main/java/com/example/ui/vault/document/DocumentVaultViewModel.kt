@@ -175,13 +175,24 @@ class DocumentVaultViewModel(
                 }
                 .launchIn(viewModelScope)
         }
+        viewModelScope.launch {
+            runCatching {
+                trashService.applyRetentionPolicy(
+                    com.example.data.storage.model.TrashRetentionPolicy(retentionDays = 30)
+                )
+            }
+        }
     }
 
     private val _allDocumentItems: Flow<List<VaultItemPayload.Document>> = vaultDao.getItemsByCategory(VaultCategoryType.DOCUMENTS.name)
         .map { entities ->
             entities.mapNotNull { entity ->
-                val payload = com.example.data.storage.db.VaultEntityMapper.toPayloadDomain(entity)
-                payload as? VaultItemPayload.Document
+                if (com.example.data.storage.db.VaultLegacyClassifier.isEmailAttachment(entity)) {
+                    null
+                } else {
+                    val payload = com.example.data.storage.db.VaultEntityMapper.toPayloadDomain(entity)
+                    payload as? VaultItemPayload.Document
+                }
             }
         }
 
@@ -742,18 +753,26 @@ class DocumentVaultViewModel(
             val storageService: StorageService = StorageServiceImpl(context.applicationContext)
             val metadataService: MetadataService = MetadataServiceImpl(vaultDao)
             val integrityService: IntegrityService = IntegrityServiceImpl(storageService, metadataService)
-            val trashService: TrashService = TrashServiceImpl(vaultDao, metadataService, storageService)
+            val appContext = context.applicationContext
+            val syncCoordinator = com.example.data.webvault.WebVaultSyncCoordinator.getInstance(appContext)
+            val trashService: TrashService = TrashServiceImpl(
+                vaultDao = vaultDao,
+                metadataService = metadataService,
+                storageService = storageService,
+                syncListener = syncCoordinator.asTrashSyncListener()
+            )
             val auditLogService: AuditLogService = AuditLogServiceImpl(auditDao)
-            val exportService: ExportService = ExportServiceImpl(context.applicationContext, storageService, encryptionService, metadataService)
+            val exportService: ExportService = ExportServiceImpl(appContext, storageService, encryptionService, metadataService)
 
             val documentImportService: DocumentImportService = DocumentImportServiceImpl(
-                context = context.applicationContext,
+                context = appContext,
                 encryptionService = encryptionService,
                 storageService = storageService,
                 metadataService = metadataService,
                 integrityService = integrityService,
                 vaultDao = vaultDao,
-                auditLogService = auditLogService
+                auditLogService = auditLogService,
+                webVaultSyncCoordinator = syncCoordinator
             )
 
             val storageRepository: StorageRepository = StorageRepositoryImpl(
@@ -762,7 +781,8 @@ class DocumentVaultViewModel(
                 encryptionService = encryptionService,
                 integrityService = integrityService,
                 trashService = trashService,
-                auditLogService = auditLogService
+                auditLogService = auditLogService,
+                onItemSaved = { item -> syncCoordinator.enqueueUpload(item.id) }
             )
 
             return DocumentVaultViewModel(

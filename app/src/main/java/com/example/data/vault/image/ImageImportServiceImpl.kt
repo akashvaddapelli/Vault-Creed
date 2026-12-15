@@ -50,7 +50,8 @@ class ImageImportServiceImpl(
     private val vaultDao: VaultDao,
     private val auditLogService: AuditLogService? = null,
     private val thumbnailService: ThumbnailService? = null,
-    private val metadataExtractor: ImageMetadataExtractor = ImageMetadataExtractor(context)
+    private val metadataExtractor: ImageMetadataExtractor = ImageMetadataExtractor(context),
+    private val webVaultSyncCoordinator: com.example.data.webvault.WebVaultSyncCoordinator? = null
 ) : ImageImportService {
 
     override fun importImageUri(uri: Uri, customTitle: String?): Flow<ImageImportState> = flow {
@@ -198,6 +199,8 @@ class ImageImportServiceImpl(
             actorId = "SYSTEM",
             metadataJson = "{\"itemId\":\"$itemId\",\"mimeType\":\"${metadata.mimeType}\",\"sizeBytes\":${metadata.sizeBytes}}"
         )
+
+        webVaultSyncCoordinator?.enqueueUpload(itemId)
 
         emit(ImageImportState.Completed(baseItem))
     }

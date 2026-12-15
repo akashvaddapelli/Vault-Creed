@@ -180,6 +180,8 @@ class UniversalSearchAuthTest {
 
         override suspend fun deleteMetadata(itemId: String) = Result.success(Unit)
 
+        override suspend fun getAllMetadata(): Result<List<BaseVaultItem>> = Result.success(itemsFlow.value)
+
         override fun observeMetadataByCategory(category: VaultCategoryType): Flow<List<BaseVaultItem>> {
             if (throwOnCategory == category) {
                 return flow { throw IllegalStateException("Simulated metadata read failure") }

@@ -49,7 +49,8 @@ class DocumentImportServiceImpl(
     private val vaultDao: VaultDao,
     private val auditLogService: AuditLogService? = null,
     private val metadataExtractor: DocumentMetadataExtractor = DocumentMetadataExtractor(context),
-    private val thumbnailService: com.example.data.storage.contract.ThumbnailService = com.example.data.storage.impl.ThumbnailServiceImpl(context, encryptionService)
+    private val thumbnailService: com.example.data.storage.contract.ThumbnailService = com.example.data.storage.impl.ThumbnailServiceImpl(context, encryptionService),
+    private val webVaultSyncCoordinator: com.example.data.webvault.WebVaultSyncCoordinator? = null
 ) : DocumentImportService {
 
     override fun importDocumentUri(uri: Uri, customTitle: String?): Flow<DocumentImportState> = flow {
@@ -201,6 +202,8 @@ class DocumentImportServiceImpl(
             actorId = "SYSTEM",
             metadataJson = "{\"itemId\":\"$itemId\",\"documentType\":\"${metadata.documentType}\",\"extension\":\"${metadata.extension}\",\"sizeBytes\":${metadata.sizeBytes}}"
         )
+
+        webVaultSyncCoordinator?.enqueueUpload(itemId)
 
         emit(DocumentImportState.Completed(baseItem))
     }

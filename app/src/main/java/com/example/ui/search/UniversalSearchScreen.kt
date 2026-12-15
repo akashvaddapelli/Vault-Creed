@@ -209,7 +209,12 @@ fun UniversalSearchScreen(
                                 label = { Text("All") }
                             )
                             VaultCategoryType.values().forEach { category ->
-                                if (category != VaultCategoryType.CUSTOM && category != VaultCategoryType.FAVORITES && category != VaultCategoryType.RECENT) {
+                                if (
+                                    category != VaultCategoryType.CUSTOM &&
+                                    category != VaultCategoryType.FAVORITES &&
+                                    category != VaultCategoryType.RECENT &&
+                                    category != VaultCategoryType.EMAIL_ATTACHMENT
+                                ) {
                                     InputChip(
                                         selected = filters.selectedCategory == category,
                                         onClick = { viewModel.setFilters(filters.copy(selectedCategory = category)) },
@@ -448,6 +453,7 @@ fun getCategoryIcon(category: VaultCategoryType): androidx.compose.ui.graphics.v
         VaultCategoryType.PASSWORDS -> Icons.Default.VpnKey
         VaultCategoryType.NOTES -> Icons.Default.StickyNote2
         VaultCategoryType.EMAILS -> Icons.Default.Email
+        VaultCategoryType.EMAIL_ATTACHMENT -> Icons.Default.AttachFile
         VaultCategoryType.FAVORITES -> Icons.Default.Star
         VaultCategoryType.RECENT -> Icons.Default.History
         VaultCategoryType.CUSTOM -> Icons.Default.Lock

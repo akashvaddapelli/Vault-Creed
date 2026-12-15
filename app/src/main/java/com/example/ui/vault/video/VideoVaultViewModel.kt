@@ -285,6 +285,11 @@ class VideoVaultViewModel(
 
     fun refreshVideos() {
         viewModelScope.launch {
+            runCatching {
+                trashService?.applyRetentionPolicy(
+                    com.example.data.storage.model.TrashRetentionPolicy(retentionDays = 30)
+                )
+            }
             if (metadataService is MetadataServiceImpl) {
                 val allPayloads = metadataService.getAllPayloads()
                 val videos = allPayloads.filterIsInstance<VaultItemPayload.Video>()
@@ -566,11 +571,15 @@ class VideoVaultViewModel(
     fun confirmPermanentDelete(items: List<VaultItemPayload.Video>) {
         viewModelScope.launch {
             items.forEach { vid ->
-                storageService.deletePayload(vid.metadata.id)
-                thumbnailService.invalidateThumbnail(vid.metadata.id)
-                if (metadataService is MetadataServiceImpl) {
-                    metadataService.deleteMetadata(vid.metadata.id)
+                if (trashService != null) {
+                    trashService.permanentlyDelete(vid.metadata.id)
+                } else {
+                    storageService.deletePayload(vid.metadata.id)
+                    if (metadataService is MetadataServiceImpl) {
+                        metadataService.deleteMetadata(vid.metadata.id)
+                    }
                 }
+                thumbnailService.invalidateThumbnail(vid.metadata.id)
                 auditLogService?.logEvent(
                     eventType = AuditEventType.VIDEO_DELETED,
                     description = "Permanently purged video '${vid.metadata.displayName}' from encrypted storage",
@@ -648,10 +657,17 @@ class VideoVaultViewModel(
             val storageService = com.example.data.storage.impl.StorageServiceImpl(context.applicationContext)
             val metadataService = com.example.data.storage.impl.MetadataServiceImpl(vaultDao)
             val integrityService = com.example.data.storage.impl.IntegrityServiceImpl(storageService, metadataService)
-            val thumbnailService = com.example.data.storage.impl.ThumbnailServiceImpl(context.applicationContext, encryptionService)
-            val trashService = com.example.data.storage.impl.TrashServiceImpl(vaultDao, metadataService, storageService)
+            val appContext = context.applicationContext
+            val syncCoordinator = com.example.data.webvault.WebVaultSyncCoordinator.getInstance(appContext)
+            val thumbnailService = com.example.data.storage.impl.ThumbnailServiceImpl(appContext, encryptionService)
+            val trashService = com.example.data.storage.impl.TrashServiceImpl(
+                vaultDao = vaultDao,
+                metadataService = metadataService,
+                storageService = storageService,
+                syncListener = syncCoordinator.asTrashSyncListener()
+            )
             val auditLogService = com.example.data.storage.impl.AuditLogServiceImpl(auditDao)
-            val exportService = com.example.data.storage.impl.ExportServiceImpl(context.applicationContext, storageService, encryptionService, metadataService)
+            val exportService = com.example.data.storage.impl.ExportServiceImpl(appContext, storageService, encryptionService, metadataService)
 
             val videoImportService = com.example.data.vault.video.VideoImportServiceImpl(
                 encryptionService = encryptionService,
@@ -659,7 +675,8 @@ class VideoVaultViewModel(
                 metadataService = metadataService,
                 integrityService = integrityService,
                 thumbnailService = thumbnailService,
-                auditLogService = auditLogService
+                auditLogService = auditLogService,
+                webVaultSyncCoordinator = syncCoordinator
             )
 
             return VideoVaultViewModel(

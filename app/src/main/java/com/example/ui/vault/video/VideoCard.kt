@@ -23,7 +23,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.model.VaultItemPayload
+import com.example.data.model.VaultItemStatus
 import com.example.data.storage.contract.ThumbnailService
+import com.example.data.webvault.RecentlyDeletedRetention
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.Locale
@@ -226,6 +228,24 @@ fun VideoCard(
                         },
                         modifier = Modifier.height(24.dp)
                     )
+                }
+
+                if (payload.metadata.status == VaultItemStatus.TRASHED) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    val daysLabel = RecentlyDeletedRetention.formatDaysLeftLabel(
+                        payload.metadata.deletedAt ?: payload.metadata.modifiedAt
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.errorContainer
+                    ) {
+                        Text(
+                            text = daysLabel,
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                        )
+                    }
                 }
             }
         }

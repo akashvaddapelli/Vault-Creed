@@ -50,7 +50,7 @@ fun EmailVaultScreen(
             CenterAlignedTopAppBar(
                 title = {
                     Text(
-                        if (isTrashMode) "Email Credentials Trash" else "Email Credentials Vault",
+                        if (isTrashMode) "Recently deleted" else "Email Credentials Vault",
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
                     )
                 },
@@ -66,7 +66,7 @@ fun EmailVaultScreen(
                     IconButton(onClick = { viewModel.setTrashMode(!isTrashMode) }) {
                         Icon(
                             imageVector = if (isTrashMode) Icons.Default.Inventory else Icons.Default.Delete,
-                            contentDescription = if (isTrashMode) "Active Accounts" else "Trash Bin",
+                            contentDescription = if (isTrashMode) "Active Accounts" else "Recently deleted",
                             tint = if (isTrashMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
                         )
                     }
@@ -223,7 +223,7 @@ fun EmailVaultScreen(
                         )
                         Spacer(modifier = Modifier.height(16.dp))
                         Text(
-                            text = if (isTrashMode) "Trash is empty." else "No email credentials found.",
+                            text = if (isTrashMode) "Recently deleted is empty." else "No email credentials found.",
                             style = MaterialTheme.typography.bodyLarge,
                             color = MaterialTheme.colorScheme.outline
                         )

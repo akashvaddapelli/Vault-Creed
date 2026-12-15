@@ -70,6 +70,11 @@ fun PasswordVaultScreen(
     var editingItem by remember { mutableStateOf<VaultItemPayload.Password?>(null) }
 
     var confirmDialogAction by remember { mutableStateOf<String?>(null) }
+    val settingsViewModel: com.example.ui.settings.SettingsViewModel = androidx.lifecycle.viewmodel.compose.viewModel(
+        factory = com.example.ui.settings.SettingsViewModel.Factory(context.applicationContext)
+    )
+    val requirePinSensitive by settingsViewModel.requirePinForSensitive.collectAsState()
+    var pendingExportAction by remember { mutableStateOf<(() -> Unit)?>(null) }
 
     BackHandler(
         enabled = (isSelectionMode || isSearchExpanded) &&
@@ -253,7 +258,7 @@ fun PasswordVaultScreen(
                             ) {
                                 Icon(imageVector = Icons.Outlined.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("Trash (${selectedIds.size})")
+                                Text("Remove (${selectedIds.size})")
                             }
 
                             Button(
@@ -261,7 +266,12 @@ fun PasswordVaultScreen(
                                     val currentState = uiState as? PasswordVaultUiState.Success
                                     currentState?.let { state ->
                                         val selectedList = state.items.filter { selectedIds.contains(it.metadata.id) }
-                                        viewModel.exportSelected(selectedList)
+                                        val doExport = { viewModel.exportSelected(selectedList) }
+                                        if (requirePinSensitive) {
+                                            pendingExportAction = doExport
+                                        } else {
+                                            doExport()
+                                        }
                                     }
                                 },
                                 modifier = Modifier.testTag("bulk_export_button")
@@ -535,7 +545,7 @@ fun PasswordVaultScreen(
             title = {
                 Text(
                     text = when (action) {
-                        "MOVE_TO_TRASH" -> "Move Credentials to Trash?"
+                        "MOVE_TO_TRASH" -> "Move Credentials to Recently deleted?"
                         "RESTORE" -> "Restore Credentials?"
                         "PERMANENT_DELETE" -> "Permanently Delete Credentials?"
                         else -> "Confirm Action"
@@ -545,7 +555,7 @@ fun PasswordVaultScreen(
             text = {
                 Text(
                     text = when (action) {
-                        "MOVE_TO_TRASH" -> "Are you sure you want to move ${selectedItems.size} item(s) to Secure Trash?"
+                        "MOVE_TO_TRASH" -> "Are you sure you want to move ${selectedItems.size} item(s) to Recently deleted?"
                         "RESTORE" -> "Are you sure you want to restore ${selectedItems.size} item(s) back to your active Vault?"
                         "PERMANENT_DELETE" -> "This action is permanent and cannot be undone. Are you sure you want to purge ${selectedItems.size} item(s)?"
                         else -> "Proceed with selected operation?"
@@ -571,6 +581,19 @@ fun PasswordVaultScreen(
                 TextButton(onClick = { confirmDialogAction = null }) {
                     Text("Cancel")
                 }
+            }
+        )
+    }
+
+    if (pendingExportAction != null) {
+        com.example.ui.vault.VerifyVaultPinDialog(
+            title = "Verify Vault PIN",
+            subtitle = "Enter your Vault PIN to confirm exporting credentials.",
+            onDismiss = { pendingExportAction = null },
+            onPinVerified = {
+                val action = pendingExportAction
+                pendingExportAction = null
+                action?.invoke()
             }
         )
     }
@@ -606,7 +629,7 @@ private fun EmptyStateView(tabMode: PasswordTabMode) {
             Spacer(modifier = Modifier.height(16.dp))
 
             Text(
-                text = if (tabMode == PasswordTabMode.ACTIVE_VAULT) "No Passwords Stored" else "Trash is Empty",
+                text = if (tabMode == PasswordTabMode.ACTIVE_VAULT) "No Passwords Stored" else "Recently deleted is empty",
                 style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                 color = MaterialTheme.colorScheme.onBackground
             )
@@ -617,7 +640,7 @@ private fun EmptyStateView(tabMode: PasswordTabMode) {
                 text = if (tabMode == PasswordTabMode.ACTIVE_VAULT) {
                     "Your encrypted password vault is currently empty. Tap the '+' button below to add your first credential."
                 } else {
-                    "There are no trashed password credentials."
+                    "There are no items in Recently deleted."
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,

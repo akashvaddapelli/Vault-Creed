@@ -114,7 +114,7 @@ class NotesVaultViewModel(
         _isTrashMode
     ) { (rawItems, wordCounts), query, sort, filter, isTrash ->
         val statusFilter = if (isTrash) VaultItemStatus.TRASHED else VaultItemStatus.ACTIVE
-        var filtered = rawItems.filter { it.status == statusFilter }
+        var filtered = rawItems.filter { it.status == statusFilter && !it.isVersionSnapshot }
 
         // Metadata Search
         if (query.isNotBlank()) {
@@ -163,9 +163,14 @@ class NotesVaultViewModel(
         }
 
         viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                trashService.applyRetentionPolicy(
+                    com.example.data.storage.model.TrashRetentionPolicy(retentionDays = 30)
+                )
+            }
             storageRepository.observeItemsByCategory(VaultCategoryType.NOTES).collect { items ->
                 val counts = mutableMapOf<String, Int>()
-                items.forEach { item ->
+                items.filterNot { it.isVersionSnapshot }.forEach { item ->
                     val payload = storageRepository.getItemPayload(item.id).getOrNull() as? VaultItemPayload.Note
                     val words = when {
                         payload == null -> 0
@@ -467,9 +472,9 @@ class NotesVaultViewModel(
                 val bytes = bytesRes.getOrThrow()
                 val json = NoteContentPayload.fromJsonString(String(bytes))
                 bytes.fill(0)
-                // Delete version references from the file system
+                // Delete version references from storage and metadata index
                 json.versions.forEach { version ->
-                    storageService.deletePayload(version.encryptedContentRef)
+                    trashService.permanentlyDelete(version.encryptedContentRef)
                 }
             }
             trashService.permanentlyDelete(noteId)
@@ -568,9 +573,16 @@ class NotesVaultViewModel(
             val storageService: StorageService = StorageServiceImpl(context.applicationContext)
             val metadataService: MetadataService = MetadataServiceImpl(vaultDao)
             val integrityService: IntegrityService = IntegrityServiceImpl(storageService, metadataService)
-            val trashService: TrashService = TrashServiceImpl(vaultDao, metadataService, storageService)
+            val appContext = context.applicationContext
+            val syncCoordinator = com.example.data.webvault.WebVaultSyncCoordinator.getInstance(appContext)
+            val trashService: TrashService = TrashServiceImpl(
+                vaultDao = vaultDao,
+                metadataService = metadataService,
+                storageService = storageService,
+                syncListener = syncCoordinator.asTrashSyncListener()
+            )
             val auditLogService: AuditLogService = AuditLogServiceImpl(auditDao)
-            val exportService: ExportService = ExportServiceImpl(context.applicationContext, storageService, encryptionService, metadataService)
+            val exportService: ExportService = ExportServiceImpl(appContext, storageService, encryptionService, metadataService)
 
             val storageRepository: StorageRepository = StorageRepositoryImpl(
                 metadataService = metadataService,
@@ -578,7 +590,8 @@ class NotesVaultViewModel(
                 encryptionService = encryptionService,
                 integrityService = integrityService,
                 trashService = trashService,
-                auditLogService = auditLogService
+                auditLogService = auditLogService,
+                onItemSaved = { item -> syncCoordinator.enqueueUpload(item.id) }
             )
 
             val noteImportService: NoteImportService = NoteImportServiceImpl(

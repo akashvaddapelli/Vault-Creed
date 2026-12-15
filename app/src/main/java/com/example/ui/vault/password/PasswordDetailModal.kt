@@ -72,8 +72,13 @@ fun PasswordDetailModal(
     val context = LocalContext.current
     val sessionManager = remember(context) { SessionManager.getInstance(context.applicationContext) }
     val securityPreferences = remember(context) { SecurityPreferences(context.applicationContext) }
+    val settingsViewModel: com.example.ui.settings.SettingsViewModel = androidx.lifecycle.viewmodel.compose.viewModel(
+        factory = com.example.ui.settings.SettingsViewModel.Factory(context.applicationContext)
+    )
+    val requirePinSensitive by settingsViewModel.requirePinForSensitive.collectAsState()
     var remainingSeconds by remember { mutableStateOf(15) }
     var isHistoryExpanded by remember { mutableStateOf(false) }
+    var pendingPinAction by remember { mutableStateOf<(() -> Unit)?>(null) }
 
     // Auto-hide countdown timer for temporary password reveal (15s default)
     LaunchedEffect(isRevealed) {
@@ -323,7 +328,13 @@ fun PasswordDetailModal(
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     IconButton(
                                         onClick = {
-                                            if (isRevealed) onHideRequested() else onRevealRequested()
+                                            if (isRevealed) {
+                                                onHideRequested()
+                                            } else if (requirePinSensitive) {
+                                                pendingPinAction = { onRevealRequested() }
+                                            } else {
+                                                onRevealRequested()
+                                            }
                                         },
                                         modifier = Modifier.testTag("detail_toggle_reveal_button")
                                     ) {
@@ -336,10 +347,17 @@ fun PasswordDetailModal(
 
                                     IconButton(
                                         onClick = {
-                                            if (!decryptedPassword.isNullOrEmpty()) {
-                                                onCopyWithAutoClear("Password", decryptedPassword)
+                                            val copyAction = {
+                                                if (!decryptedPassword.isNullOrEmpty()) {
+                                                    onCopyWithAutoClear("Password", decryptedPassword)
+                                                } else {
+                                                    onRevealRequested()
+                                                }
+                                            }
+                                            if (requirePinSensitive) {
+                                                pendingPinAction = copyAction
                                             } else {
-                                                onRevealRequested()
+                                                copyAction()
                                             }
                                         },
                                         modifier = Modifier.testTag("detail_copy_password_button")
@@ -494,10 +512,19 @@ fun PasswordDetailModal(
 
                                 TextButton(
                                     onClick = {
-                                        if (!isHistoryExpanded) {
-                                            onLoadHistoryRequested()
+                                        if (isHistoryExpanded) {
+                                            isHistoryExpanded = false
+                                        } else {
+                                            val showHistory = {
+                                                onLoadHistoryRequested()
+                                                isHistoryExpanded = true
+                                            }
+                                            if (requirePinSensitive) {
+                                                pendingPinAction = showHistory
+                                            } else {
+                                                showHistory()
+                                            }
                                         }
-                                        isHistoryExpanded = !isHistoryExpanded
                                     }
                                 ) {
                                     Text(if (isHistoryExpanded) "Hide History" else "View History")
@@ -544,7 +571,13 @@ fun PasswordDetailModal(
                                                             color = MaterialTheme.colorScheme.outline
                                                         )
                                                     }
-                                                    IconButton(onClick = { onCopyWithAutoClear("Previous Password", decryptedOldPass) }) {
+                                                    IconButton(onClick = {
+                                                        if (requirePinSensitive) {
+                                                            pendingPinAction = { onCopyWithAutoClear("Previous Password", decryptedOldPass) }
+                                                        } else {
+                                                            onCopyWithAutoClear("Previous Password", decryptedOldPass)
+                                                        }
+                                                    }) {
                                                         Icon(imageVector = Icons.Outlined.ContentCopy, contentDescription = "Copy")
                                                     }
                                                 }
@@ -583,6 +616,19 @@ fun PasswordDetailModal(
                 }
             }
         }
+    }
+
+    if (pendingPinAction != null) {
+        com.example.ui.vault.VerifyVaultPinDialog(
+            title = "Verify Vault PIN",
+            subtitle = "Enter your Vault PIN to confirm sensitive action.",
+            onDismiss = { pendingPinAction = null },
+            onPinVerified = {
+                val action = pendingPinAction
+                pendingPinAction = null
+                action?.invoke()
+            }
+        )
     }
 }
 

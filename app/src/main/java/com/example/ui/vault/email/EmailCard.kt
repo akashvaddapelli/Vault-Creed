@@ -22,6 +22,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.model.BaseVaultItem
+import com.example.data.model.VaultItemStatus
+import com.example.data.webvault.RecentlyDeletedRetention
 import java.text.SimpleDateFormat
 import java.util.*
 
@@ -184,6 +186,24 @@ fun EmailCard(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
                 )
+            }
+
+            if (emailItem.status == VaultItemStatus.TRASHED) {
+                Spacer(modifier = Modifier.height(6.dp))
+                val daysLabel = RecentlyDeletedRetention.formatDaysLeftLabel(
+                    emailItem.deletedAt ?: emailItem.modifiedAt
+                )
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.errorContainer
+                ) {
+                    Text(
+                        text = daysLabel,
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                    )
+                }
             }
         }
     }

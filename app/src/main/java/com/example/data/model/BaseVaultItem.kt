@@ -49,7 +49,16 @@ data class BaseVaultItem(
     val lastExportedAt: Long? = null,
 
     // Access Control & Permissions
-    val permissions: List<VaultPermission> = listOf(VaultPermission.OWNER)
+    val permissions: List<VaultPermission> = listOf(VaultPermission.OWNER),
+
+    // Internal hierarchical & lifecycle linkage (metadata-only)
+    val isVersionSnapshot: Boolean = false,
+    val parentNoteId: String? = null,
+    val parentEmailId: String? = null,
+
+    // Remote Web Vault sync & retention metadata
+    val driveFileId: String? = null,
+    val deletedAt: Long? = null
 ) {
     /**
      * Backward-compatibility accessor for legacy encryptionVersion references.

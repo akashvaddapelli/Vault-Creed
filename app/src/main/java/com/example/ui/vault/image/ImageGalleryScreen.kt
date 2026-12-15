@@ -2,6 +2,7 @@ package com.example.ui.vault.image
 
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import com.example.data.model.VaultItemPayload
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.*
@@ -62,6 +63,13 @@ fun ImageGalleryScreen(
 
     var isSearchActive by remember { mutableStateOf(false) }
     var isSortMenuExpanded by remember { mutableStateOf(false) }
+
+    val settingsViewModel: com.example.ui.settings.SettingsViewModel = androidx.lifecycle.viewmodel.compose.viewModel(
+        factory = com.example.ui.settings.SettingsViewModel.Factory(context.applicationContext)
+    )
+    val gridSize by settingsViewModel.gridSize.collectAsStateWithLifecycle()
+    val requirePinSensitive by settingsViewModel.requirePinForSensitive.collectAsStateWithLifecycle()
+    var pendingExportItems by remember { mutableStateOf<List<VaultItemPayload.Image>?>(null) }
 
     BackHandler(
         enabled = (isSelectionMode || isSearchActive) &&
@@ -131,7 +139,11 @@ fun ImageGalleryScreen(
                                 onClick = {
                                     val currentItems = (galleryState as? ImageGalleryState.Success)?.items ?: emptyList()
                                     val selected = currentItems.filter { selectedItemIds.contains(it.metadata.id) }
-                                    viewModel.exportItems(context, selected)
+                                    if (requirePinSensitive) {
+                                        pendingExportItems = selected
+                                    } else {
+                                        viewModel.exportItems(context, selected)
+                                    }
                                 },
                                 modifier = Modifier.testTag("selection_export_button")
                             ) {
@@ -146,7 +158,7 @@ fun ImageGalleryScreen(
                                 },
                                 modifier = Modifier.testTag("selection_trash_button")
                             ) {
-                                Icon(imageVector = Icons.Default.Delete, contentDescription = "Move Selected to Trash", tint = MaterialTheme.colorScheme.error)
+                                Icon(imageVector = Icons.Default.Delete, contentDescription = "Move Selected to Recently deleted", tint = MaterialTheme.colorScheme.error)
                             }
                         } else {
                             // Secure Trash Mode Contextual Actions
@@ -210,7 +222,7 @@ fun ImageGalleryScreen(
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text(
-                                        text = if (tabMode == GalleryTabMode.ACTIVE_VAULT) "Image Vault" else "Secure Trash",
+                                        text = if (tabMode == GalleryTabMode.ACTIVE_VAULT) "Image Vault" else "Recently deleted",
                                         style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
                                     )
                                 }
@@ -311,7 +323,7 @@ fun ImageGalleryScreen(
                         Tab(
                             selected = tabMode == GalleryTabMode.SECURE_TRASH,
                             onClick = { viewModel.setTabMode(GalleryTabMode.SECURE_TRASH) },
-                            text = { Text("Secure Trash") },
+                            text = { Text("Recently deleted") },
                             icon = { Icon(imageVector = Icons.Default.DeleteSweep, contentDescription = null) },
                             modifier = Modifier.testTag("tab_secure_trash")
                         )
@@ -438,7 +450,7 @@ fun ImageGalleryScreen(
                                 text = when {
                                     searchQuery.isNotBlank() -> "No Search Results"
                                     filterOption != FilterOption.ALL -> "No ${filterOption.label} Images"
-                                    tabMode == GalleryTabMode.SECURE_TRASH -> "Secure Trash is Empty"
+                                    tabMode == GalleryTabMode.SECURE_TRASH -> "Recently deleted is empty"
                                     else -> "No Encrypted Images Stored"
                                 },
                                 style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
@@ -451,7 +463,7 @@ fun ImageGalleryScreen(
                                 text = when {
                                     searchQuery.isNotBlank() -> "No images matched '$searchQuery'. Try adjusting your search query or filters."
                                     filterOption != FilterOption.ALL -> "No images match the '${filterOption.label}' metadata filter."
-                                    tabMode == GalleryTabMode.SECURE_TRASH -> "Items moved to Secure Trash will remain encrypted here until restored or deleted permanently."
+                                    tabMode == GalleryTabMode.SECURE_TRASH -> "Items moved to Recently deleted remain encrypted here for 30 days until restored or deleted permanently."
                                     else -> "Import photos to protect them with hardware-backed AES-256 encryption."
                                 },
                                 style = MaterialTheme.typography.bodyMedium,
@@ -574,7 +586,7 @@ fun ImageGalleryScreen(
 
                             // Grid View
                             LazyVerticalGrid(
-                                columns = GridCells.Adaptive(minSize = 130.dp),
+                                columns = GridCells.Fixed(com.example.ui.settings.SettingsViewModel.computeColumnCount(gridSize)),
                                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 88.dp),
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -637,11 +649,11 @@ fun ImageGalleryScreen(
                             onDismissRequest = { viewModel.dismissConfirmationDialog() },
                             title = {
                                 Text(
-                                    text = if (dialog.items.size == 1) "Move to Secure Trash?" else "Move ${dialog.items.size} Images to Secure Trash?"
+                                    text = if (dialog.items.size == 1) "Move to Recently deleted?" else "Move ${dialog.items.size} Images to Recently deleted?"
                                 )
                             },
                             text = {
-                                Text("This image will remain encrypted and can be restored later.")
+                                Text("This image will remain encrypted for 30 days and can be restored anytime before expiry.")
                             },
                             confirmButton = {
                                 Button(
@@ -726,5 +738,18 @@ fun ImageGalleryScreen(
                 }
             }
         }
+    }
+
+    if (pendingExportItems != null) {
+        com.example.ui.vault.VerifyVaultPinDialog(
+            title = "Verify Vault PIN",
+            subtitle = "Enter your Vault PIN to confirm exporting images.",
+            onDismiss = { pendingExportItems = null },
+            onPinVerified = {
+                val toExport = pendingExportItems ?: emptyList()
+                pendingExportItems = null
+                viewModel.exportItems(context, toExport)
+            }
+        )
     }
 }

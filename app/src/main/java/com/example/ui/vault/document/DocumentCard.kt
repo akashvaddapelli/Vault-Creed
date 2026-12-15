@@ -18,6 +18,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.model.BaseVaultItem
 import com.example.data.model.VaultItemPayload
+import com.example.data.model.VaultItemStatus
+import com.example.data.webvault.RecentlyDeletedRetention
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -217,6 +219,24 @@ fun DocumentCard(
                                 text = "${payload.pageCount} pgs",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+
+                    if (item.status == VaultItemStatus.TRASHED) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        val daysLabel = RecentlyDeletedRetention.formatDaysLeftLabel(
+                            item.deletedAt ?: item.modifiedAt
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = MaterialTheme.colorScheme.errorContainer
+                        ) {
+                            Text(
+                                text = daysLabel,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                             )
                         }
                     }

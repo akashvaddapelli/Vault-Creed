@@ -34,12 +34,23 @@ fun StepRecoveryCodes(
 ) {
     val context = LocalContext.current
 
+    val coroutineScope = androidx.compose.runtime.rememberCoroutineScope()
+
     val copyAllCodes = {
-        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        val securityPreferences = com.example.data.SecurityPreferences(context.applicationContext)
+        val timeoutSeconds = securityPreferences.clipboardClearTimeoutSeconds
+        val delayMs = com.example.ui.settings.SettingsViewModel.computeClipboardDelayMs(timeoutSeconds)
         val text = recoveryCodes.joinToString("\n")
-        val clip = ClipData.newPlainText("Android Helper Recovery Codes", text)
-        clipboard.setPrimaryClip(clip)
-        Toast.makeText(context, "Recovery codes copied to clipboard", Toast.LENGTH_SHORT).show()
+        com.example.data.vault.password.ClipboardSecurityManager.copyToClipboardAndScheduleClear(
+            context = context,
+            label = "Android Helper Recovery Codes",
+            sensitiveText = text,
+            clearDelayMs = delayMs,
+            scope = coroutineScope,
+            onCleared = {}
+        )
+        val msg = if (timeoutSeconds > 0) "Recovery codes copied to clipboard (clears in ${timeoutSeconds}s)" else "Recovery codes copied to clipboard"
+        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
     }
 
     val shareCodes = {

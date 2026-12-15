@@ -26,6 +26,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.model.VaultItemPayload
+import com.example.data.model.VaultItemStatus
+import com.example.data.webvault.RecentlyDeletedRetention
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -214,6 +216,23 @@ fun ImageCard(
                     .padding(10.dp)
             ) {
                 Column {
+                    if (item.metadata.status == VaultItemStatus.TRASHED) {
+                        val daysLabel = RecentlyDeletedRetention.formatDaysLeftLabel(
+                            item.metadata.deletedAt ?: item.metadata.modifiedAt
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.9f),
+                            modifier = Modifier.padding(bottom = 4.dp)
+                        ) {
+                            Text(
+                                text = daysLabel,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
                     Text(
                         text = item.metadata.displayName,
                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),

@@ -182,6 +182,18 @@ class SecurityPreferences internal constructor(
         return emptyList()
     }
 
+    fun verifyVaultPin(pin: String): Boolean {
+        if (isLockedOut()) return false
+        val salt = pinSalt
+        val hash = pinHash
+        if (salt.isBlank() || hash.isBlank()) return false
+        return try {
+            PinHasher.verifyPin(pin, salt, hash)
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     var autoLockTimeoutSeconds: Int
         get() = prefs.getInt(KEY_AUTO_LOCK_TIMEOUT, 60)
         set(value) = prefs.edit().putInt(KEY_AUTO_LOCK_TIMEOUT, value).apply()
@@ -226,6 +238,14 @@ class SecurityPreferences internal constructor(
             is KeystoreHelper.DecryptionResult.Success -> result.plaintext
             is KeystoreHelper.DecryptionResult.Failure -> defaultValue
         }
+    }
+
+    fun registerOnChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener) {
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+    }
+
+    fun unregisterOnChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener) {
+        prefs.unregisterOnSharedPreferenceChangeListener(listener)
     }
 
     /**

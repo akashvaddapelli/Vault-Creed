@@ -60,11 +60,22 @@ fun StepTotpSetup(
         )
     }
 
+    val coroutineScope = rememberCoroutineScope()
+
     val copySecretKey = {
-        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        val clip = ClipData.newPlainText("Authenticator Secret Key", totpSecret)
-        clipboard.setPrimaryClip(clip)
-        Toast.makeText(context, "Secret key copied to clipboard", Toast.LENGTH_SHORT).show()
+        val securityPreferences = com.example.data.SecurityPreferences(context.applicationContext)
+        val timeoutSeconds = securityPreferences.clipboardClearTimeoutSeconds
+        val delayMs = com.example.ui.settings.SettingsViewModel.computeClipboardDelayMs(timeoutSeconds)
+        com.example.data.vault.password.ClipboardSecurityManager.copyToClipboardAndScheduleClear(
+            context = context,
+            label = "Authenticator Secret Key",
+            sensitiveText = totpSecret,
+            clearDelayMs = delayMs,
+            scope = coroutineScope,
+            onCleared = {}
+        )
+        val msg = if (timeoutSeconds > 0) "Secret key copied to clipboard (clears in ${timeoutSeconds}s)" else "Secret key copied to clipboard"
+        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
     }
 
     Column(

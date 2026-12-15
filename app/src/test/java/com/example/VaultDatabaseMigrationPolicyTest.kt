@@ -18,6 +18,8 @@ import com.example.data.storage.db.TagEntity
 import com.example.data.storage.db.VaultDao
 import com.example.data.storage.db.VaultDatabase
 import com.example.data.storage.db.VaultItemEntity
+import com.example.data.storage.db.WebVaultSyncJobDao
+import com.example.data.storage.db.WebVaultSyncJobEntity
 import com.example.data.storage.model.AuditEventType
 import com.example.data.storage.model.AuditLogSeverity
 import com.example.ui.settings.BackupRestoreError
@@ -44,9 +46,10 @@ import java.util.zip.ZipOutputStream
         VaultItemEntity::class,
         TagEntity::class,
         RecentActivityEntity::class,
-        AuditLogEntity::class
+        AuditLogEntity::class,
+        WebVaultSyncJobEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 internal abstract class TestUnsupportedUpgradeProbeDatabase : RoomDatabase() {
@@ -54,6 +57,7 @@ internal abstract class TestUnsupportedUpgradeProbeDatabase : RoomDatabase() {
     abstract fun tagDao(): TagDao
     abstract fun recentActivityDao(): RecentActivityDao
     abstract fun auditLogDao(): AuditLogDao
+    abstract fun webVaultSyncJobDao(): WebVaultSyncJobDao
 }
 
 @RunWith(RobolectricTestRunner::class)
@@ -179,13 +183,13 @@ class VaultDatabaseMigrationPolicyTest {
     }
 
     @Test
-    fun `existing on-disk version 1 database reopens cleanly via production VaultDatabase builder`() = runBlocking {
+    fun `existing on-disk version 2 database reopens cleanly via production VaultDatabase builder`() = runBlocking {
         seedSyntheticVersion1Database()
         VaultDatabase.closeAndClearInstance()
 
         val dbFile = context.getDatabasePath("vault_metadata.db")
         assertTrue(dbFile.exists())
-        assertEquals(1, querySingleIntPragma(dbFile, "PRAGMA user_version"))
+        assertEquals(2, querySingleIntPragma(dbFile, "PRAGMA user_version"))
 
         val reopened = VaultDatabase.getInstance(context)
         val items = reopened.vaultDao().getAllItemsSync()
@@ -201,15 +205,89 @@ class VaultDatabaseMigrationPolicyTest {
     }
 
     @Test
-    fun `unsupported downgrade from version 2 to version 1 fails without destroying synthetic rows`() = runBlocking {
+    fun `non-destructive migration from version 1 to version 2 preserves existing vault rows and creates sync table`() = runBlocking {
+        val dbFile = context.getDatabasePath("vault_metadata.db")
+        dbFile.parentFile?.mkdirs()
+
+        // Create a genuine v1 SQLite database on disk (4 original tables, user_version = 1)
+        SQLiteDatabase.openOrCreateDatabase(dbFile, null).use { sqlite ->
+            sqlite.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `vault_items` (
+                    `id` TEXT NOT NULL, `title` TEXT NOT NULL, `displayName` TEXT NOT NULL,
+                    `category` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, `modifiedAt` INTEGER NOT NULL,
+                    `isFavorite` INTEGER NOT NULL, `isPinned` INTEGER NOT NULL, `sizeBytes` INTEGER NOT NULL,
+                    `securityProfileVersion` INTEGER NOT NULL, `status` TEXT NOT NULL, `version` INTEGER NOT NULL,
+                    `notes` TEXT NOT NULL, `description` TEXT, `ownerId` TEXT NOT NULL, `createdBy` TEXT NOT NULL,
+                    `lastModifiedBy` TEXT NOT NULL, `checksum` TEXT, `checksumAlgorithm` TEXT NOT NULL,
+                    `hasThumbnail` INTEGER NOT NULL, `thumbnailVersion` INTEGER NOT NULL,
+                    `lastOpenedAt` INTEGER, `lastViewedAt` INTEGER, `lastExportedAt` INTEGER,
+                    `tagsJson` TEXT NOT NULL, `permissionsJson` TEXT NOT NULL,
+                    `payloadType` TEXT NOT NULL, `payloadMetadataJson` TEXT NOT NULL,
+                    PRIMARY KEY(`id`)
+                )
+                """.trimIndent()
+            )
+            sqlite.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `vault_tags` (
+                    `id` TEXT NOT NULL, `name` TEXT NOT NULL, `colorHex` TEXT NOT NULL,
+                    `iconName` TEXT, `sortOrder` INTEGER NOT NULL, `createdAt` INTEGER NOT NULL,
+                    PRIMARY KEY(`id`)
+                )
+                """.trimIndent()
+            )
+            sqlite.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `recent_activities` (
+                    `id` TEXT NOT NULL, `itemId` TEXT NOT NULL, `itemTitle` TEXT NOT NULL,
+                    `category` TEXT NOT NULL, `timestamp` INTEGER NOT NULL, `accessType` TEXT NOT NULL,
+                    PRIMARY KEY(`id`)
+                )
+                """.trimIndent()
+            )
+            sqlite.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `security_audit_logs` (
+                    `id` TEXT NOT NULL, `timestamp` INTEGER NOT NULL, `eventType` TEXT NOT NULL,
+                    `description` TEXT NOT NULL, `actorId` TEXT NOT NULL, `severity` TEXT NOT NULL,
+                    `metadataJson` TEXT, PRIMARY KEY(`id`)
+                )
+                """.trimIndent()
+            )
+            sqlite.execSQL(
+                """
+                INSERT INTO vault_items VALUES (
+                    'v1-item', 'Legacy Doc', 'Legacy Doc.pdf', 'DOCUMENTS',
+                    1700000000000, 1700000000000, 0, 0, 512, 1, 'ACTIVE', 1, '', NULL,
+                    'local', 'local', 'local', NULL, 'SHA-256', 0, 1, NULL, NULL, NULL,
+                    '[]', '[]', 'DOCUMENT', '{}'
+                )
+                """.trimIndent()
+            )
+            sqlite.version = 1
+        }
+        assertEquals(1, querySingleIntPragma(dbFile, "PRAGMA user_version"))
+
+        val migrated = VaultDatabase.getInstance(context)
+        val items = migrated.vaultDao().getAllItemsSync()
+        assertEquals(listOf("v1-item"), items.map { it.id })
+        assertEquals(0, migrated.webVaultSyncJobDao().getActiveJobsSync().size)
+        VaultDatabase.checkpointIfOpen(context)
+        VaultDatabase.closeAndClearInstance()
+        assertEquals(2, querySingleIntPragma(dbFile, "PRAGMA user_version"))
+    }
+
+    @Test
+    fun `unsupported downgrade from version 3 to version 2 fails without destroying synthetic rows`() = runBlocking {
         seedSyntheticVersion1Database()
         VaultDatabase.closeAndClearInstance()
 
         val dbFile = context.getDatabasePath("vault_metadata.db")
         SQLiteDatabase.openDatabase(dbFile.absolutePath, null, SQLiteDatabase.OPEN_READWRITE).use { sqlite ->
-            sqlite.version = 2
+            sqlite.version = 3
         }
-        assertEquals(2, querySingleIntPragma(dbFile, "PRAGMA user_version"))
+        assertEquals(3, querySingleIntPragma(dbFile, "PRAGMA user_version"))
 
         try {
             VaultDatabase.getInstance(context).openHelper.writableDatabase
@@ -226,9 +304,9 @@ class VaultDatabaseMigrationPolicyTest {
         assertEquals(1, queryTableRowCount(dbFile, "recent_activities"))
         assertEquals(1, queryTableRowCount(dbFile, "security_audit_logs"))
 
-        // Restoring user_version = 1 lets the production builder read all preserved rows again
+        // Restoring user_version = 2 lets the production builder read all preserved rows again
         SQLiteDatabase.openDatabase(dbFile.absolutePath, null, SQLiteDatabase.OPEN_READWRITE).use { sqlite ->
-            sqlite.version = 1
+            sqlite.version = 2
         }
         val reopened = VaultDatabase.getInstance(context)
         assertEquals(listOf("b14-item-1"), reopened.vaultDao().getAllItemsSync().map { it.id })
@@ -238,7 +316,7 @@ class VaultDatabaseMigrationPolicyTest {
     }
 
     @Test
-    fun `unsupported upgrade from version 1 to version 2 without migration fails while preserving synthetic rows`() = runBlocking {
+    fun `unsupported upgrade from version 2 to version 3 without migration fails while preserving synthetic rows`() = runBlocking {
         seedSyntheticVersion1Database()
         VaultDatabase.closeAndClearInstance()
 
@@ -251,7 +329,7 @@ class VaultDatabaseMigrationPolicyTest {
 
         try {
             upgradeProbe.openHelper.writableDatabase
-            fail("Expected Room upgrade 1 -> 2 without migration to fail loudly.")
+            fail("Expected Room upgrade 2 -> 3 without migration to fail loudly.")
         } catch (expected: IllegalStateException) {
             assertTrue(
                 "Unexpected error message: ${expected.message}",
@@ -263,8 +341,8 @@ class VaultDatabaseMigrationPolicyTest {
             }
         }
 
-        // Version and all synthetic rows remain preserved on disk for production v1 builder
-        assertEquals(1, querySingleIntPragma(dbFile, "PRAGMA user_version"))
+        // Version and all synthetic rows remain preserved on disk for production v2 builder
+        assertEquals(2, querySingleIntPragma(dbFile, "PRAGMA user_version"))
         val reopened = VaultDatabase.getInstance(context)
         assertEquals(listOf("b14-item-1"), reopened.vaultDao().getAllItemsSync().map { it.id })
         assertEquals(listOf("b14-tag-1"), reopened.tagDao().getAllTags().first().map { it.id })
@@ -274,7 +352,7 @@ class VaultDatabaseMigrationPolicyTest {
 
     @Test
     fun `restore verification reopens database via same safe builder and rolls back unsupported DB version`() = runBlocking {
-        // Export a valid v1 backup containing "backup-v1-item"
+        // Export a valid v2 backup containing "backup-v1-item"
         val db = VaultDatabase.getInstance(context)
         db.vaultDao().insertOrUpdateItem(sampleVaultItem("backup-v1-item", "Exported Item"))
         val exportedVaultFile = File(context.filesDir, "vault/documents/exported.enc").apply {
@@ -285,9 +363,9 @@ class VaultDatabaseMigrationPolicyTest {
         val rawBackup = File(workDir, "raw_v1_backup.zip")
         assertTrue(viewModel.runExportBackup("", rawBackup).isSuccess)
 
-        // Rewrite backup archive so databases/vault_metadata.db carries unsupported user_version = 2
-        val unpackedDb = File(workDir, "tampered_v2_vault_metadata.db")
-        val rewrittenBackup = File(workDir, "unsupported_v2_backup.zip")
+        // Rewrite backup archive so databases/vault_metadata.db carries unsupported user_version = 3
+        val unpackedDb = File(workDir, "tampered_v3_vault_metadata.db")
+        val rewrittenBackup = File(workDir, "unsupported_v3_backup.zip")
         ZipFile(rawBackup).use { zipIn ->
             ZipOutputStream(rewrittenBackup.outputStream().buffered()).use { zipOut ->
                 val entries = zipIn.entries()
@@ -302,13 +380,13 @@ class VaultDatabaseMigrationPolicyTest {
                             null,
                             SQLiteDatabase.OPEN_READWRITE
                         ).use { sqlite ->
-                            sqlite.version = 2
+                            sqlite.version = 3
                         }
                         zipOut.putNextEntry(ZipEntry("databases/vault_metadata.db"))
                         unpackedDb.inputStream().use { it.copyTo(zipOut) }
                         zipOut.closeEntry()
                     } else if (entry.name == "databases/vault_metadata.db-wal" || entry.name == "databases/vault_metadata.db-shm") {
-                        // Omit WAL/SHM sidecars so rewritten user_version = 2 is authoritative
+                        // Omit WAL/SHM sidecars so rewritten user_version = 3 is authoritative
                     } else if (!entry.isDirectory) {
                         zipOut.putNextEntry(ZipEntry(entry.name))
                         zipIn.getInputStream(entry).use { it.copyTo(zipOut) }
@@ -318,7 +396,7 @@ class VaultDatabaseMigrationPolicyTest {
             }
         }
 
-        // Replace live state with sentinel v1 data before importing the unsupported v2 backup
+        // Replace live state with sentinel v2 data before importing the unsupported v3 backup
         db.vaultDao().deleteItemById("backup-v1-item")
         db.vaultDao().insertOrUpdateItem(sampleVaultItem("live-v1-sentinel", "Must Survive Restore"))
         exportedVaultFile.delete()
@@ -328,7 +406,7 @@ class VaultDatabaseMigrationPolicyTest {
         }
 
         val restoreResult = viewModel.runImportBackup("", rewrittenBackup)
-        assertTrue("Restore of unsupported v2 DB must fail safely", restoreResult.isFailure)
+        assertTrue("Restore of unsupported v3 DB must fail safely", restoreResult.isFailure)
         assertTrue(restoreResult.exceptionOrNull() is BackupRestoreError.CommitFailed)
 
         val liveAfterRollback = VaultDatabase.getInstance(context)

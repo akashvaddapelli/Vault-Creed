@@ -77,3 +77,34 @@ interface AuditLogDao {
     @Query("DELETE FROM security_audit_logs")
     suspend fun clearAllLogs(): Int
 }
+
+@Dao
+interface WebVaultSyncJobDao {
+    @Query("SELECT * FROM webvault_sync_jobs WHERE status IN ('PENDING', 'IN_PROGRESS', 'FAILED', 'WAITING_SERVER_UPDATE') ORDER BY createdAt ASC")
+    suspend fun getActiveJobsSync(): List<WebVaultSyncJobEntity>
+
+    @Query("SELECT COUNT(*) FROM webvault_sync_jobs WHERE status IN ('PENDING', 'IN_PROGRESS', 'FAILED', 'WAITING_SERVER_UPDATE')")
+    fun observePendingCount(): Flow<Int>
+
+    @Query("SELECT COUNT(*) FROM webvault_sync_jobs WHERE status = 'WAITING_SERVER_UPDATE'")
+    fun observeWaitingServerUpdateCount(): Flow<Int>
+
+    @Query("SELECT * FROM webvault_sync_jobs WHERE itemId = :itemId ORDER BY createdAt ASC")
+    suspend fun getJobsForItemSync(itemId: String): List<WebVaultSyncJobEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertJob(job: WebVaultSyncJobEntity)
+
+    @Query("DELETE FROM webvault_sync_jobs WHERE itemId = :itemId AND status != 'COMPLETED'")
+    suspend fun deleteActiveJobsForItem(itemId: String): Int
+
+    @Query("DELETE FROM webvault_sync_jobs WHERE id = :id")
+    suspend fun deleteJobById(id: String)
+
+    @Query("DELETE FROM webvault_sync_jobs WHERE status = 'COMPLETED'")
+    suspend fun deleteCompletedJobs(): Int
+
+    @Query("DELETE FROM webvault_sync_jobs")
+    suspend fun clearAllJobs(): Int
+}
+

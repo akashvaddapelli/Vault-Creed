@@ -7,6 +7,7 @@ import com.example.data.model.VaultItemStatus
 import com.example.data.storage.contract.MetadataService
 import com.example.data.storage.db.VaultDao
 import com.example.data.storage.db.VaultEntityMapper
+import com.example.data.storage.db.VaultLegacyClassifier
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -22,6 +23,15 @@ class MetadataServiceImpl(
         return try {
             val entity = vaultDao.getItemById(itemId)
             Result.success(entity?.let { VaultEntityMapper.toDomain(it) })
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun getAllMetadata(): Result<List<BaseVaultItem>> {
+        return try {
+            val entities = vaultDao.getAllItemsSync()
+            Result.success(entities.map { VaultEntityMapper.toDomain(it) })
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -97,20 +107,79 @@ class MetadataServiceImpl(
     }
 
     override fun observeMetadataByCategory(category: VaultCategoryType): Flow<List<BaseVaultItem>> {
-        return if (category == VaultCategoryType.FAVORITES) {
-            vaultDao.getFavoriteItems().map { list -> list.map { VaultEntityMapper.toDomain(it) } }
-        } else if (category == VaultCategoryType.RECENT) {
-            vaultDao.getItemsByStatus(VaultItemStatus.ACTIVE.name).map { list -> list.map { VaultEntityMapper.toDomain(it) } }
-        } else {
-            vaultDao.getItemsByCategory(category.name).map { list -> list.map { VaultEntityMapper.toDomain(it) } }
+        return when (category) {
+            VaultCategoryType.FAVORITES -> {
+                vaultDao.getFavoriteItems().map { list ->
+                    val hasEmailRows = list.any { it.category == VaultCategoryType.EMAILS.name }
+                    list.filterNot { VaultLegacyClassifier.isHiddenFromPrimaryVaultViews(it, hasEmailRows) }
+                        .map { VaultEntityMapper.toDomain(it) }
+                }
+            }
+            VaultCategoryType.RECENT -> {
+                vaultDao.getItemsByStatus(VaultItemStatus.ACTIVE.name).map { list ->
+                    val hasEmailRows = list.any { it.category == VaultCategoryType.EMAILS.name }
+                    list.filterNot { VaultLegacyClassifier.isHiddenFromPrimaryVaultViews(it, hasEmailRows) }
+                        .map { VaultEntityMapper.toDomain(it) }
+                }
+            }
+            VaultCategoryType.EMAIL_ATTACHMENT -> {
+                vaultDao.getItemsByCategory(category.name).map { list ->
+                    list.map { VaultEntityMapper.toDomain(it) }
+                }
+            }
+            VaultCategoryType.NOTES -> {
+                vaultDao.getItemsByCategory(category.name).map { list ->
+                    list.map { VaultEntityMapper.toDomain(it) }
+                        .filterNot { VaultLegacyClassifier.isNoteVersionSnapshot(it) }
+                }
+            }
+            VaultCategoryType.DOCUMENTS -> {
+                vaultDao.getItemsByCategory(category.name).map { list ->
+                    list.map { VaultEntityMapper.toDomain(it) }
+                        .filterNot { VaultLegacyClassifier.isEmailAttachment(it) }
+                }
+            }
+            else -> {
+                vaultDao.getItemsByCategory(category.name).map { list ->
+                    list.map { VaultEntityMapper.toDomain(it) }
+                        .filterNot { VaultLegacyClassifier.isNoteVersionSnapshot(it) }
+                }
+            }
         }
     }
 
     override suspend fun searchMetadata(query: String): List<BaseVaultItem> {
         if (query.isBlank()) return emptyList()
         val allEntities = vaultDao.getAllItemsSync()
-        return allEntities
-            .map { VaultEntityMapper.toDomain(it) }
-            .filter { it.matchesMetadataQuery(query) }
+        val hasEmailRows = allEntities.any { it.category == VaultCategoryType.EMAILS.name }
+
+        val activeById = mutableMapOf<String, BaseVaultItem>()
+        val results = linkedMapOf<String, BaseVaultItem>()
+        val matchingAttachmentParentIds = mutableSetOf<String>()
+
+        allEntities.forEach { entity ->
+            if (VaultLegacyClassifier.isNoteVersionSnapshot(entity)) return@forEach
+            val domain = VaultEntityMapper.toDomain(entity)
+            if (VaultLegacyClassifier.isEmailAttachment(entity, hasEmailRows)) {
+                if (domain.matchesMetadataQuery(query)) {
+                    domain.parentEmailId?.takeIf { it.isNotBlank() }?.let { matchingAttachmentParentIds.add(it) }
+                }
+                return@forEach
+            }
+            if (domain.status == VaultItemStatus.ACTIVE) {
+                activeById[domain.id] = domain
+                if (domain.matchesMetadataQuery(query)) {
+                    results[domain.id] = domain
+                }
+            }
+        }
+
+        matchingAttachmentParentIds.forEach { parentId ->
+            activeById[parentId]?.let { parentEmail ->
+                results.putIfAbsent(parentEmail.id, parentEmail)
+            }
+        }
+
+        return results.values.toList()
     }
 }

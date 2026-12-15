@@ -115,13 +115,13 @@ fun NoteDeleteConfirmationDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (isPermanent) "Delete Note Permanently" else "Move to Trash") },
+        title = { Text(if (isPermanent) "Delete Note Permanently" else "Move to Recently deleted") },
         text = {
             Text(
                 if (isPermanent) {
                     "Are you sure you want to permanently delete \"$title\"? This action cannot be undone and will permanently erase all version histories."
                 } else {
-                    "Are you sure you want to move \"$title\" to the Secure Trash? You can restore it anytime within the next 30 days."
+                    "Are you sure you want to move \"$title\" to Recently deleted? You can restore it anytime within the next 30 days."
                 }
             )
         },
@@ -135,7 +135,7 @@ fun NoteDeleteConfirmationDialog(
                     containerColor = if (isPermanent) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
                 )
             ) {
-                Text(if (isPermanent) "Delete" else "Trash")
+                Text(if (isPermanent) "Delete" else "Move")
             }
         },
         dismissButton = {

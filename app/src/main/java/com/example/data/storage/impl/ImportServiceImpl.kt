@@ -28,7 +28,8 @@ class ImportServiceImpl(
     private val encryptionService: EncryptionService,
     private val storageService: StorageService,
     private val metadataService: MetadataService,
-    private val integrityService: IntegrityService
+    private val integrityService: IntegrityService,
+    private val webVaultSyncCoordinator: com.example.data.webvault.WebVaultSyncCoordinator? = null
 ) : ImportService {
 
     override suspend fun importFromSource(
@@ -84,6 +85,7 @@ class ImportServiceImpl(
                 return Result.failure(StorageError.ImportFailed("Metadata save failed during import", saveMetaResult.exceptionOrNull()))
             }
 
+            webVaultSyncCoordinator?.enqueueUpload(itemId)
             Result.success(baseMetadata)
         } catch (e: Exception) {
             Result.failure(StorageError.ImportFailed("Unexpected error importing asset", e))

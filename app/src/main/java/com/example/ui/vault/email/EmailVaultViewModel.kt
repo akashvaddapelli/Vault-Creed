@@ -173,6 +173,11 @@ class EmailVaultViewModel(
     init {
         // Automatically compile statistics when email records are updated
         viewModelScope.launch(Dispatchers.Default) {
+            runCatching {
+                trashService.applyRetentionPolicy(
+                    com.example.data.storage.model.TrashRetentionPolicy(retentionDays = 30)
+                )
+            }
             emails.collect { list ->
                 calculateStats(list)
             }
@@ -377,7 +382,8 @@ class EmailVaultViewModel(
 
             var decodedBitmap: Bitmap? = null
             try {
-                val result = storageRepository.getItemRawBytes(attachment.id)
+                val attachmentLookupId = attachment.encryptedFileRef.ifBlank { attachment.id }
+                val result = storageRepository.getItemRawBytes(attachmentLookupId)
 
                 if (isStale()) {
                     if (result.isSuccess) {
@@ -566,7 +572,10 @@ class EmailVaultViewModel(
                 val json = EmailContentPayload.fromJsonString(String(bytes))
                 bytes.fill(0)
                 json.attachments.forEach { attach ->
-                    storageService.deletePayload(attach.encryptedFileRef)
+                    trashService.permanentlyDelete(attach.id)
+                    if (attach.encryptedFileRef.isNotBlank() && attach.encryptedFileRef != attach.id) {
+                        storageService.deletePayload(attach.encryptedFileRef)
+                    }
                 }
             }
             trashService.permanentlyDelete(emailId)
@@ -655,9 +664,16 @@ class EmailVaultViewModel(
             val storageService: StorageService = StorageServiceImpl(context.applicationContext)
             val metadataService: MetadataService = MetadataServiceImpl(vaultDao)
             val integrityService: IntegrityService = IntegrityServiceImpl(storageService, metadataService)
-            val trashService: TrashService = TrashServiceImpl(vaultDao, metadataService, storageService)
+            val appContext = context.applicationContext
+            val syncCoordinator = com.example.data.webvault.WebVaultSyncCoordinator.getInstance(appContext)
+            val trashService: TrashService = TrashServiceImpl(
+                vaultDao = vaultDao,
+                metadataService = metadataService,
+                storageService = storageService,
+                syncListener = syncCoordinator.asTrashSyncListener()
+            )
             val auditLogService: AuditLogService = AuditLogServiceImpl(auditDao)
-            val exportService: ExportService = ExportServiceImpl(context.applicationContext, storageService, encryptionService, metadataService)
+            val exportService: ExportService = ExportServiceImpl(appContext, storageService, encryptionService, metadataService)
 
             val storageRepository: StorageRepository = StorageRepositoryImpl(
                 metadataService = metadataService,
@@ -665,7 +681,8 @@ class EmailVaultViewModel(
                 encryptionService = encryptionService,
                 integrityService = integrityService,
                 trashService = trashService,
-                auditLogService = auditLogService
+                auditLogService = auditLogService,
+                onItemSaved = { item -> syncCoordinator.enqueueUpload(item.id) }
             )
 
             val emailImportService: EmailImportService = EmailImportServiceImpl(

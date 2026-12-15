@@ -67,7 +67,7 @@ import java.io.File
  */
 enum class GalleryTabMode(val label: String) {
     ACTIVE_VAULT("Vault Gallery"),
-    SECURE_TRASH("Secure Trash")
+    SECURE_TRASH("Recently deleted")
 }
 
 /**
@@ -223,6 +223,14 @@ class ImageGalleryViewModel(
 
     private fun observeVaultData() {
         viewModelScope.launch {
+            launch {
+                runCatching {
+                    trashService.applyRetentionPolicy(
+                        com.example.data.storage.model.TrashRetentionPolicy(retentionDays = 30)
+                    )
+                }
+            }
+
             // Observe Active Vault Items
             launch {
                 storageRepository.observeItemsByCategory(VaultCategoryType.IMAGES).collect { baseItems ->
@@ -885,20 +893,28 @@ class ImageGalleryViewModel(
             val storageService: StorageService = StorageServiceImpl(context.applicationContext)
             val metadataService: MetadataService = MetadataServiceImpl(vaultDao)
             val integrityService: IntegrityService = IntegrityServiceImpl(storageService, metadataService)
-            val trashService: TrashService = TrashServiceImpl(vaultDao, metadataService, storageService)
+            val appContext = context.applicationContext
+            val syncCoordinator = com.example.data.webvault.WebVaultSyncCoordinator.getInstance(appContext)
+            val trashService: TrashService = TrashServiceImpl(
+                vaultDao = vaultDao,
+                metadataService = metadataService,
+                storageService = storageService,
+                syncListener = syncCoordinator.asTrashSyncListener()
+            )
             val auditLogService: AuditLogService = AuditLogServiceImpl(auditDao)
-            val thumbnailService: ThumbnailService = ThumbnailServiceImpl(context.applicationContext, encryptionService)
-            val exportService: ExportService = ExportServiceImpl(context.applicationContext, storageService, encryptionService, metadataService)
+            val thumbnailService: ThumbnailService = ThumbnailServiceImpl(appContext, encryptionService)
+            val exportService: ExportService = ExportServiceImpl(appContext, storageService, encryptionService, metadataService)
 
             val imageImportService: ImageImportService = ImageImportServiceImpl(
-                context = context.applicationContext,
+                context = appContext,
                 encryptionService = encryptionService,
                 storageService = storageService,
                 metadataService = metadataService,
                 integrityService = integrityService,
                 vaultDao = vaultDao,
                 auditLogService = auditLogService,
-                thumbnailService = thumbnailService
+                thumbnailService = thumbnailService,
+                webVaultSyncCoordinator = syncCoordinator
             )
 
             val storageRepository: StorageRepository = StorageRepositoryImpl(
@@ -907,7 +923,8 @@ class ImageGalleryViewModel(
                 encryptionService = encryptionService,
                 integrityService = integrityService,
                 trashService = trashService,
-                auditLogService = auditLogService
+                auditLogService = auditLogService,
+                onItemSaved = { item -> syncCoordinator.enqueueUpload(item.id) }
             )
 
             return ImageGalleryViewModel(

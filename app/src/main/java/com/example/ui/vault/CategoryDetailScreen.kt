@@ -31,6 +31,7 @@ import com.example.data.model.VaultItemStatus
 import com.example.data.storage.db.VaultDao
 import com.example.data.storage.db.VaultDatabase
 import com.example.data.storage.db.VaultItemEntity
+import com.example.data.storage.db.VaultLegacyClassifier
 import com.example.security.EnforceSecureWindowFlag
 import com.example.security.SessionManager
 import com.example.security.refreshVaultSessionOnInteraction
@@ -197,7 +198,12 @@ fun CategoryDetailScreen(
                     runCatching {
                         dao.getItemsByStatus(VaultItemStatus.ACTIVE.name)
                             .catch { emit(emptyList()) }
-                            .collectLatest { activeItems = it }
+                            .collectLatest { items ->
+                                val hasEmailRows = items.any { it.category == VaultCategoryType.EMAILS.name }
+                                activeItems = items.filterNot {
+                                    VaultLegacyClassifier.isHiddenFromPrimaryVaultViews(it, hasEmailRows)
+                                }
+                            }
                     }
                 }
                 val matchingItems = remember(activeItems, categoryType) {

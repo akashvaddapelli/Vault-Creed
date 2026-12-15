@@ -73,6 +73,11 @@ fun DocumentVaultScreen(
     var isBulkCollectionDialogVisible by remember { mutableStateOf(false) }
     var labelDialogTarget by remember { mutableStateOf<VaultItemPayload.Document?>(null) }
     var isBulkLabelDialogVisible by remember { mutableStateOf(false) }
+    val settingsViewModel: com.example.ui.settings.SettingsViewModel = androidx.lifecycle.viewmodel.compose.viewModel(
+        factory = com.example.ui.settings.SettingsViewModel.Factory(context.applicationContext)
+    )
+    val requirePinSensitive by settingsViewModel.requirePinForSensitive.collectAsState()
+    var pendingExportDocument by remember { mutableStateOf<VaultItemPayload.Document?>(null) }
 
     BackHandler(
         enabled = (isSelectionMode || isSearchActive) &&
@@ -134,7 +139,7 @@ fun DocumentVaultScreen(
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = if (tabMode == DocumentTabMode.SECURE_TRASH) "Document Trash" else "Document Vault",
+                                text = if (tabMode == DocumentTabMode.SECURE_TRASH) "Recently deleted" else "Document Vault",
                                 style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
                             )
                         }
@@ -238,7 +243,7 @@ fun DocumentVaultScreen(
                 Tab(
                     selected = tabMode == DocumentTabMode.SECURE_TRASH,
                     onClick = { viewModel.setTabMode(DocumentTabMode.SECURE_TRASH) },
-                    text = { Text("Secure Trash (${trashedDocuments.size})") },
+                    text = { Text("Recently deleted (${trashedDocuments.size})") },
                     icon = { Icon(imageVector = Icons.Default.Delete, contentDescription = null) },
                     modifier = Modifier.testTag("document_trash_tab")
                 )
@@ -502,7 +507,7 @@ fun DocumentVaultScreen(
             title = {
                 Text(
                     when (dialogType) {
-                        DocumentConfirmationType.MOVE_TO_TRASH -> "Move to Secure Trash?"
+                        DocumentConfirmationType.MOVE_TO_TRASH -> "Move to Recently deleted?"
                         DocumentConfirmationType.PERMANENT_DELETE -> "Delete Permanently?"
                         DocumentConfirmationType.RESTORE -> "Restore Documents?"
                     }
@@ -511,7 +516,7 @@ fun DocumentVaultScreen(
             text = {
                 Text(
                     when (dialogType) {
-                        DocumentConfirmationType.MOVE_TO_TRASH -> "Selected ${selectedItems.size} document(s) will be moved to Secure Trash. You can restore them anytime before retention expiry."
+                        DocumentConfirmationType.MOVE_TO_TRASH -> "Selected ${selectedItems.size} document(s) will be moved to Recently deleted for 30 days. You can restore them anytime before expiry."
                         DocumentConfirmationType.PERMANENT_DELETE -> "Selected ${selectedItems.size} document(s) will be permanently purged from encrypted storage. This action CANNOT be undone."
                         DocumentConfirmationType.RESTORE -> "Restore ${selectedItems.size} document(s) back to the Active Document Vault?"
                     }
@@ -529,7 +534,7 @@ fun DocumentVaultScreen(
                 ) {
                     Text(
                         when (dialogType) {
-                            DocumentConfirmationType.MOVE_TO_TRASH -> "Move to Trash"
+                            DocumentConfirmationType.MOVE_TO_TRASH -> "Move"
                             DocumentConfirmationType.PERMANENT_DELETE -> "Delete Forever"
                             DocumentConfirmationType.RESTORE -> "Restore"
                         },
@@ -596,7 +601,28 @@ fun DocumentVaultScreen(
             isLoading = isViewerLoading,
             errorMessage = viewerError,
             onClose = { viewModel.closeDocumentViewer() },
-            onExportRequested = { viewModel.exportDocument(context, payload) }
+            onExportRequested = {
+                if (requirePinSensitive) {
+                    pendingExportDocument = payload
+                } else {
+                    viewModel.exportDocument(context, payload)
+                }
+            }
+        )
+    }
+
+    if (pendingExportDocument != null) {
+        com.example.ui.vault.VerifyVaultPinDialog(
+            title = "Verify Vault PIN",
+            subtitle = "Enter your Vault PIN to confirm exporting document.",
+            onDismiss = { pendingExportDocument = null },
+            onPinVerified = {
+                val toExport = pendingExportDocument
+                pendingExportDocument = null
+                if (toExport != null) {
+                    viewModel.exportDocument(context, toExport)
+                }
+            }
         )
     }
 }
@@ -635,7 +661,7 @@ private fun EmptyDocumentVaultState(
             Spacer(modifier = Modifier.height(16.dp))
 
             Text(
-                text = if (searchQuery.isNotBlank()) "No Matching Documents Found" else if (isTrashTab) "Secure Trash Empty" else "No Documents Stored",
+                text = if (searchQuery.isNotBlank()) "No Matching Documents Found" else if (isTrashTab) "Recently deleted is empty" else "No Documents Stored",
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                 color = MaterialTheme.colorScheme.onBackground
             )
@@ -643,7 +669,7 @@ private fun EmptyDocumentVaultState(
             Spacer(modifier = Modifier.height(4.dp))
 
             Text(
-                text = if (searchQuery.isNotBlank()) "Try broadening your search query or filter." else if (isTrashTab) "Deleted documents will appear here temporarily before permanent purge." else "Import PDF, Office, Text, or Archive files to secure them with hardware-backed AES-256 encryption.",
+                text = if (searchQuery.isNotBlank()) "Try broadening your search query or filter." else if (isTrashTab) "Deleted documents stay in Recently deleted for 30 days before permanent purge." else "Import PDF, Office, Text, or Archive files to secure them with hardware-backed AES-256 encryption.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center

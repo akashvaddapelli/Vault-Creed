@@ -55,7 +55,7 @@ import java.util.UUID
 
 enum class PasswordTabMode(val label: String) {
     ACTIVE_VAULT("Active Vault"),
-    SECURE_TRASH("Secure Trash")
+    SECURE_TRASH("Recently deleted")
 }
 
 enum class PasswordSortOption(val label: String) {
@@ -99,7 +99,9 @@ class PasswordVaultViewModel(
     private val trashService: TrashService,
     private val auditLogService: AuditLogService,
     private val exportService: ExportService,
-    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val securityPreferences: com.example.data.SecurityPreferences? = null,
+    private val webVaultSyncCoordinator: com.example.data.webvault.WebVaultSyncCoordinator? = null
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow<PasswordVaultUiState>(PasswordVaultUiState.Loading)
@@ -153,6 +155,11 @@ class PasswordVaultViewModel(
     fun loadPasswords() {
         viewModelScope.launch(ioDispatcher) {
             _uiState.value = PasswordVaultUiState.Loading
+            runCatching {
+                trashService.applyRetentionPolicy(
+                    com.example.data.storage.model.TrashRetentionPolicy(retentionDays = 30)
+                )
+            }
 
             val passwordsFlow: Flow<List<VaultItemPayload.Password>> = vaultDao
                 .getItemsByCategory(VaultCategoryType.PASSWORDS.name)
@@ -380,18 +387,26 @@ class PasswordVaultViewModel(
 
     fun copyWithAutoClear(context: Context, label: String, textToCopy: String) {
         val title = _selectedDetailItem.value?.metadata?.title ?: "Credential"
+        val prefs = securityPreferences ?: com.example.data.SecurityPreferences(context.applicationContext)
+        val timeoutSeconds = prefs.clipboardClearTimeoutSeconds
+        val delayMs = com.example.ui.settings.SettingsViewModel.computeClipboardDelayMs(timeoutSeconds)
         ClipboardSecurityManager.copyToClipboardAndScheduleClear(
             context = context,
             label = label,
             sensitiveText = textToCopy,
-            clearDelayMs = 30_000L,
+            clearDelayMs = delayMs,
             scope = viewModelScope,
             onCleared = {
-                auditLog(AuditEventType.CLIPBOARD_AUTO_CLEARED, "Automatically cleared system clipboard after 30s timeout")
+                val secMsg = if (timeoutSeconds > 0) "${timeoutSeconds}s" else "saved"
+                auditLog(AuditEventType.CLIPBOARD_AUTO_CLEARED, "Automatically cleared system clipboard after $secMsg timeout")
             }
         )
         auditLog(AuditEventType.PASSWORD_COPIED, "Copied $label for $title to clipboard")
-        _userNotice.value = "$label copied to clipboard. Auto-clears in 30s."
+        _userNotice.value = if (timeoutSeconds > 0) {
+            "$label copied to clipboard. Auto-clears in ${timeoutSeconds}s."
+        } else {
+            "$label copied to clipboard."
+        }
     }
 
     fun loadPasswordHistory(item: VaultItemPayload.Password) {
@@ -481,7 +496,8 @@ class PasswordVaultViewModel(
                         status = VaultItemStatus.ACTIVE,
                         securityProfileVersion = 1,
                         notes = notes,
-                        tags = tags.map { VaultTag(name = it) }
+                        tags = tags.map { VaultTag(name = it) },
+                        driveFileId = _selectedDetailItem.value?.metadata?.driveFileId
                     )
 
                     // 4. Build VaultItemPayload.Password
@@ -511,6 +527,7 @@ class PasswordVaultViewModel(
 
                     // 5. Save metadata with payload into Room DB
                     metadataService.saveMetadataWithPayload(payload).onSuccess {
+                        webVaultSyncCoordinator?.enqueueUpload(itemId)
                         val eventType = if (existingItemId == null) AuditEventType.PASSWORD_CREATED else AuditEventType.PASSWORD_UPDATED
                         auditLog(eventType, "Saved encrypted password credential: $title")
                         _userNotice.value = if (existingItemId == null) "Credential saved securely." else "Credential updated."
@@ -548,7 +565,7 @@ class PasswordVaultViewModel(
             }
             clearSelection()
             closeDetailModal()
-            _userNotice.value = "${items.size} credential(s) moved to Secure Trash."
+            _userNotice.value = "${items.size} credential(s) moved to Recently deleted."
         }
     }
 
@@ -610,21 +627,31 @@ class PasswordVaultViewModel(
             val vaultDao = db.vaultDao()
             val auditDao = db.auditLogDao()
 
+            val appContext = context.applicationContext
+            val syncCoordinator = com.example.data.webvault.WebVaultSyncCoordinator.getInstance(appContext)
             val encryptionService: EncryptionService = EncryptionServiceImpl()
-            val storageService: StorageService = StorageServiceImpl(context.applicationContext)
+            val storageService: StorageService = StorageServiceImpl(appContext)
             val metadataService: MetadataServiceImpl = MetadataServiceImpl(vaultDao)
             val integrityService: IntegrityService = IntegrityServiceImpl(storageService, metadataService)
-            val trashService: TrashService = TrashServiceImpl(vaultDao, metadataService, storageService)
+            val trashService: TrashService = TrashServiceImpl(
+                vaultDao = vaultDao,
+                metadataService = metadataService,
+                storageService = storageService,
+                syncListener = syncCoordinator.asTrashSyncListener()
+            )
             val auditLogService: AuditLogService = AuditLogServiceImpl(auditDao)
-            val exportService: ExportService = ExportServiceImpl(context.applicationContext, storageService, encryptionService, metadataService)
+            val exportService: ExportService = ExportServiceImpl(appContext, storageService, encryptionService, metadataService)
             val storageRepository: StorageRepository = StorageRepositoryImpl(
                 metadataService = metadataService,
                 storageService = storageService,
                 encryptionService = encryptionService,
                 integrityService = integrityService,
                 trashService = trashService,
-                auditLogService = auditLogService
+                auditLogService = auditLogService,
+                onItemSaved = { item -> syncCoordinator.enqueueUpload(item.id) }
             )
+
+            val securityPreferences = com.example.data.SecurityPreferences(appContext)
 
             return PasswordVaultViewModel(
                 vaultDao = vaultDao,
@@ -634,7 +661,9 @@ class PasswordVaultViewModel(
                 metadataService = metadataService,
                 trashService = trashService,
                 auditLogService = auditLogService,
-                exportService = exportService
+                exportService = exportService,
+                securityPreferences = securityPreferences,
+                webVaultSyncCoordinator = syncCoordinator
             ) as T
         }
     }

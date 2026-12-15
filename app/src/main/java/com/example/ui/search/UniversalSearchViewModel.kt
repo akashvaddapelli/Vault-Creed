@@ -7,10 +7,12 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.SecurityPreferences
 import com.example.data.model.BaseVaultItem
 import com.example.data.model.VaultCategoryType
+import com.example.data.model.VaultItemStatus
 import com.example.data.storage.contract.AuditLogService
 import com.example.data.storage.contract.MetadataService
 import com.example.data.storage.contract.StorageRepository
 import com.example.data.storage.db.VaultDatabase
+import com.example.data.storage.db.VaultLegacyClassifier
 import com.example.data.storage.impl.AuditLogServiceImpl
 import com.example.data.storage.impl.MetadataServiceImpl
 import com.example.data.storage.impl.StorageRepositoryImpl
@@ -20,6 +22,7 @@ import com.example.data.storage.impl.IntegrityServiceImpl
 import com.example.data.storage.impl.TrashServiceImpl
 import com.example.data.storage.model.AuditEventType
 import com.example.data.storage.model.AuditLogSeverity
+import com.example.data.vault.email.model.EmailContentPayload
 import com.example.data.vault.note.model.NoteContentPayload
 import com.example.security.SessionManager
 import kotlinx.coroutines.CoroutineDispatcher
@@ -101,15 +104,18 @@ class UniversalSearchViewModel(
 
     // Cache of decrypted notes content for the active session to speed up content search
     private val notesContentCache = ConcurrentHashMap<String, String>()
+    // Session-scoped cache mapping legacy attachment IDs -> parent email IDs
+    private val resolvedAttachmentParentMap = ConcurrentHashMap<String, String>()
 
-    // All active items across all categories
+    // All active items across all categories (including EMAIL_ATTACHMENT solely for parent-email lookup)
     private val allActiveItems: Flow<List<BaseVaultItem>> = combine(
         metadataService.observeMetadataByCategory(VaultCategoryType.IMAGES),
         metadataService.observeMetadataByCategory(VaultCategoryType.VIDEOS),
         metadataService.observeMetadataByCategory(VaultCategoryType.DOCUMENTS),
         metadataService.observeMetadataByCategory(VaultCategoryType.PASSWORDS),
         metadataService.observeMetadataByCategory(VaultCategoryType.NOTES),
-        metadataService.observeMetadataByCategory(VaultCategoryType.EMAILS)
+        metadataService.observeMetadataByCategory(VaultCategoryType.EMAILS),
+        metadataService.observeMetadataByCategory(VaultCategoryType.EMAIL_ATTACHMENT)
     ) { arrays ->
         arrays.flatMap { it.toList() }
     }
@@ -176,25 +182,48 @@ class UniversalSearchViewModel(
 
                 _isLoading.value = true
                 try {
+                    val primaryItems = items.filter {
+                        it.status == VaultItemStatus.ACTIVE &&
+                            !VaultLegacyClassifier.isHiddenFromPrimaryVaultViews(it)
+                    }
+                    val emailAttachments = items.filter {
+                        it.status == VaultItemStatus.ACTIVE &&
+                            VaultLegacyClassifier.isEmailAttachment(it)
+                    }
+
+                    val matchingParentEmailIds = if (query.isNotBlank() && emailAttachments.isNotEmpty()) {
+                        resolveMatchingParentEmailIds(
+                            query = query,
+                            attachments = emailAttachments,
+                            activeEmails = primaryItems.filter { it.category == VaultCategoryType.EMAILS }
+                        )
+                    } else {
+                        emptySet()
+                    }
+
                     val resultList = mutableListOf<BaseVaultItem>()
 
-                    for (item in items) {
+                    for (item in primaryItems) {
                         if (_isBackgrounded.value || !isAuthorizedForProtectedSearch()) {
                             return@combine emptyMap()
                         }
 
-                        // 1. Basic Metadata Query Filtering
+                        // 1. Basic Metadata Query Filtering (+ parent email match via attachments)
                         val matchesQuery = if (query.isBlank()) {
                             true
                         } else {
                             val matchesMeta = item.matchesMetadataQuery(query)
+                            val matchesAttachment = item.category == VaultCategoryType.EMAILS &&
+                                item.id in matchingParentEmailIds
 
-                            if (!matchesMeta && contentSearchNotes && item.category == VaultCategoryType.NOTES) {
+                            if (matchesMeta || matchesAttachment) {
+                                true
+                            } else if (contentSearchNotes && item.category == VaultCategoryType.NOTES) {
                                 // Ephemerally search decrypted notes content
                                 val content = getOrDecryptNoteContent(item.id)
                                 content.contains(query, ignoreCase = true)
                             } else {
-                                matchesMeta
+                                false
                             }
                         }
 
@@ -402,6 +431,7 @@ class UniversalSearchViewModel(
         _enableContentSearchForNotes.value = false
         _recentSearches.value = emptyList()
         notesContentCache.clear()
+        resolvedAttachmentParentMap.clear()
     }
 
     fun authorizeResultNavigation(item: BaseVaultItem): SearchNavigationDecision {
@@ -488,6 +518,67 @@ class UniversalSearchViewModel(
         } catch (_: Exception) {
             ""
         }
+    }
+
+    private suspend fun resolveMatchingParentEmailIds(
+        query: String,
+        attachments: List<BaseVaultItem>,
+        activeEmails: List<BaseVaultItem>
+    ): Set<String> {
+        if (_isBackgrounded.value || !isAuthorizedForProtectedSearch()) return emptySet()
+
+        val matchingAttachments = attachments.filter { it.matchesMetadataQuery(query) }
+        if (matchingAttachments.isEmpty()) return emptySet()
+
+        val unresolved = matchingAttachments.filter { attach ->
+            attach.parentEmailId.isNullOrBlank() && !resolvedAttachmentParentMap.containsKey(attach.id)
+        }
+
+        if (unresolved.isNotEmpty() && activeEmails.isNotEmpty()) {
+            val unresolvedIds = unresolved.map { it.id }.toSet()
+            for (email in activeEmails) {
+                if (_isBackgrounded.value || !isAuthorizedForProtectedSearch()) {
+                    resolvedAttachmentParentMap.clear()
+                    return emptySet()
+                }
+                try {
+                    val bytesResult = storageRepository.getItemRawBytes(email.id)
+                    if (bytesResult.isSuccess) {
+                        val bytes = bytesResult.getOrThrow()
+                        val jsonStr = String(bytes, Charsets.UTF_8)
+                        bytes.fill(0)
+                        val payload = EmailContentPayload.fromJsonString(jsonStr)
+                        for (emailAttachment in payload.attachments) {
+                            resolvedAttachmentParentMap[emailAttachment.id] = email.id
+                            if (emailAttachment.encryptedFileRef.isNotBlank()) {
+                                resolvedAttachmentParentMap[emailAttachment.encryptedFileRef] = email.id
+                            }
+                            if (emailAttachment.id in unresolvedIds || emailAttachment.encryptedFileRef in unresolvedIds) {
+                                val targetId = if (emailAttachment.id in unresolvedIds) emailAttachment.id else emailAttachment.encryptedFileRef
+                                metadataService.updateMetadata(targetId) { existing ->
+                                    existing.copy(
+                                        category = VaultCategoryType.EMAIL_ATTACHMENT,
+                                        parentEmailId = email.id
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } catch (_: Exception) {
+                    // Best-effort parent resolution for legacy attachments
+                }
+            }
+        }
+
+        val parentIds = mutableSetOf<String>()
+        matchingAttachments.forEach { attach ->
+            val parentId = attach.parentEmailId?.takeIf { it.isNotBlank() }
+                ?: resolvedAttachmentParentMap[attach.id]
+            if (!parentId.isNullOrBlank()) {
+                parentIds.add(parentId)
+            }
+        }
+        return parentIds
     }
 
     fun setSearchQuery(query: String) {
@@ -624,7 +715,13 @@ class UniversalSearchViewModel(
             val storageService = StorageServiceImpl(appContext)
             val metadataService = MetadataServiceImpl(vaultDao)
             val integrityService = IntegrityServiceImpl(storageService, metadataService)
-            val trashService = TrashServiceImpl(vaultDao, metadataService, storageService)
+            val syncCoordinator = com.example.data.webvault.WebVaultSyncCoordinator.getInstance(appContext)
+            val trashService = TrashServiceImpl(
+                vaultDao = vaultDao,
+                metadataService = metadataService,
+                storageService = storageService,
+                syncListener = syncCoordinator.asTrashSyncListener()
+            )
             val auditLogService = AuditLogServiceImpl(auditDao)
 
             val storageRepository = StorageRepositoryImpl(
@@ -633,7 +730,8 @@ class UniversalSearchViewModel(
                 encryptionService = encryptionService,
                 integrityService = integrityService,
                 trashService = trashService,
-                auditLogService = auditLogService
+                auditLogService = auditLogService,
+                onItemSaved = { item -> syncCoordinator.enqueueUpload(item.id) }
             )
 
             val securityPreferences = SecurityPreferences(context.applicationContext)

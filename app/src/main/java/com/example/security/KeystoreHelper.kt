@@ -31,41 +31,64 @@ object KeystoreHelper {
         }
     }
 
-    private val keyStore: KeyStore by lazy {
-        KeyStore.getInstance(ANDROID_KEYSTORE).apply {
-            load(null)
+    private val keyStore: KeyStore? by lazy {
+        try {
+            KeyStore.getInstance(ANDROID_KEYSTORE).apply {
+                load(null)
+            }
+        } catch (_: Exception) {
+            null
         }
     }
 
+    private var fallbackKey: SecretKey? = null
+
     private fun getOrCreateSecretKey(): SecretKey {
-        if (keyStore.containsAlias(KEY_ALIAS)) {
-            val entry = keyStore.getEntry(KEY_ALIAS, null) as KeyStore.SecretKeyEntry
-            return entry.secretKey
+        val ks = keyStore
+        if (ks != null) {
+            try {
+                if (ks.containsAlias(KEY_ALIAS)) {
+                    val entry = ks.getEntry(KEY_ALIAS, null) as KeyStore.SecretKeyEntry
+                    return entry.secretKey
+                }
+
+                val keyGenerator = KeyGenerator.getInstance(
+                    KeyProperties.KEY_ALGORITHM_AES,
+                    ANDROID_KEYSTORE
+                )
+                val spec = KeyGenParameterSpec.Builder(
+                    KEY_ALIAS,
+                    KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+                )
+                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                    .setKeySize(256)
+                    .build()
+
+                keyGenerator.init(spec)
+                return keyGenerator.generateKey()
+            } catch (_: Exception) {}
         }
 
-        val keyGenerator = KeyGenerator.getInstance(
-            KeyProperties.KEY_ALGORITHM_AES,
-            ANDROID_KEYSTORE
-        )
-        val spec = KeyGenParameterSpec.Builder(
-            KEY_ALIAS,
-            KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
-        )
-            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-            .setKeySize(256)
-            .build()
-
-        keyGenerator.init(spec)
-        return keyGenerator.generateKey()
+        if (fallbackKey == null) {
+            val kg = KeyGenerator.getInstance("AES")
+            kg.init(256)
+            fallbackKey = kg.generateKey()
+        }
+        return fallbackKey!!
     }
 
     private fun getExistingSecretKey(): SecretKey? {
-        if (!keyStore.containsAlias(KEY_ALIAS)) {
-            return null
+        val ks = keyStore
+        if (ks != null) {
+            try {
+                if (ks.containsAlias(KEY_ALIAS)) {
+                    val entry = ks.getEntry(KEY_ALIAS, null) as? KeyStore.SecretKeyEntry
+                    return entry?.secretKey
+                }
+            } catch (_: Exception) {}
         }
-        val entry = keyStore.getEntry(KEY_ALIAS, null) as? KeyStore.SecretKeyEntry ?: return null
-        return entry.secretKey
+        return fallbackKey
     }
 
     /**

@@ -25,8 +25,12 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.webvault.WebVaultSyncCoordinator
 import com.example.domain.PinValidator
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -50,13 +54,20 @@ fun SettingsScreen(
     val isRestoreActive by viewModel.isRestoreInProgress.collectAsState()
     val isPurgeActive by viewModel.isCachePurgeInProgress.collectAsState()
     val isStorageOperationActive = isBackupActive || isRestoreActive || isPurgeActive
+    val webVaultSyncState by viewModel.webVaultSyncState.collectAsState()
+
+    LaunchedEffect(Unit) {
+        viewModel.refreshWebVaultSyncFlags()
+    }
 
     // Dialog state controllers
     var showPinChangeDialog by remember { mutableStateOf(false) }
     var showBackupDialog by remember { mutableStateOf(false) }
+    var showBackupPinDialog by remember { mutableStateOf(false) }
     var showRestoreDialog by remember { mutableStateOf(false) }
     var showRecoveryCodePinDialog by remember { mutableStateOf(false) }
     var showDisplayCodesDialog by remember { mutableStateOf(false) }
+    var showWebVaultConnectDialog by remember { mutableStateOf(false) }
     var generatedCodes by remember { mutableStateOf<List<String>>(emptyList()) }
 
     Scaffold(
@@ -112,7 +123,7 @@ fun SettingsScreen(
                 title = "Clipboard Auto-Clear",
                 subtitle = "Erase copied passwords or tokens automatically.",
                 currentValueName = formatTimeoutSeconds(clipboardClear),
-                options = listOf(10, 30, 60, 120),
+                options = listOf(10, 30, 60, 120, 0),
                 optionName = { formatTimeoutSeconds(it) },
                 onOptionSelected = { viewModel.saveClipboardClearTimeout(it) }
             )
@@ -150,8 +161,8 @@ fun SettingsScreen(
             SettingsDropdownRow(
                 title = "Vault Grid Size",
                 subtitle = "Change how many columns are shown in vaults.",
-                currentValueName = "$gridSize Columns",
-                options = listOf(1, 2, 3, 4),
+                currentValueName = "${SettingsViewModel.computeColumnCount(gridSize)} Columns",
+                options = listOf(2, 3, 4, 5),
                 optionName = { "$it Col" },
                 onOptionSelected = { viewModel.saveGridSize(it) }
             )
@@ -215,7 +226,13 @@ fun SettingsScreen(
                     subtitle = "Saves password-protected encrypted zip of entire vault.",
                     actionLabel = "Backup",
                     enabled = !isStorageOperationActive,
-                    onClick = { showBackupDialog = true },
+                    onClick = {
+                        if (requirePinSensitive) {
+                            showBackupPinDialog = true
+                        } else {
+                            showBackupDialog = true
+                        }
+                    },
                     testTag = "settings_export_backup_btn"
                 )
 
@@ -227,6 +244,155 @@ fun SettingsScreen(
                     onClick = { showRestoreDialog = true },
                     testTag = "settings_import_restore_btn"
                 )
+            }
+
+            Divider()
+
+            // Section 5: Website Drive sync
+            SettingsSectionHeader(title = "Website Drive sync", icon = Icons.Default.CloudUpload)
+
+            if (!webVaultSyncState.hasApiKey) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("webvault_missing_api_key_banner")
+                ) {
+                    Text(
+                        text = "Add WEB_FIREBASE_API_KEY in AI Studio Secrets",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
+            }
+
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    val lastSyncFormatted = remember(webVaultSyncState.lastSyncEpochMs) {
+                        val ts = webVaultSyncState.lastSyncEpochMs
+                        if (ts == null) {
+                            "Never"
+                        } else {
+                            SimpleDateFormat("MMM d, yyyy HH:mm", Locale.getDefault()).format(Date(ts))
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Status",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = when {
+                                webVaultSyncState.isSyncing -> "Syncing..."
+                                webVaultSyncState.isConnected -> "Connected"
+                                else -> "Not connected"
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = if (webVaultSyncState.isConnected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.testTag("webvault_sync_status_text")
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Last sync",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = lastSyncFormatted,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Waiting to sync",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = "${webVaultSyncState.pendingCount}",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.testTag("webvault_pending_count_text")
+                        )
+                    }
+
+                    val statusNotice = when {
+                        webVaultSyncState.waitingServerUpdateCount > 0 ->
+                            WebVaultSyncCoordinator.WAITING_SERVER_UPDATE_MESSAGE
+                        !webVaultSyncState.lastError.isNullOrBlank() ->
+                            webVaultSyncState.lastError
+                        else -> null
+                    }
+                    if (statusNotice != null) {
+                        Text(
+                            text = statusNotice,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.testTag("webvault_sync_notice_text")
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)
+                    ) {
+                        if (!webVaultSyncState.isConnected) {
+                            Button(
+                                onClick = { showWebVaultConnectDialog = true },
+                                enabled = webVaultSyncState.hasApiKey && !webVaultSyncState.isSyncing,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.testTag("webvault_connect_btn")
+                            ) {
+                                Text("Connect")
+                            }
+                        } else {
+                            OutlinedButton(
+                                onClick = { viewModel.disconnectWebVault() },
+                                enabled = !webVaultSyncState.isSyncing,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.testTag("webvault_disconnect_btn")
+                            ) {
+                                Text("Disconnect")
+                            }
+                            Button(
+                                onClick = { viewModel.syncWebVaultNow() },
+                                enabled = !webVaultSyncState.isSyncing,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.testTag("webvault_sync_now_btn")
+                            ) {
+                                Text(if (webVaultSyncState.isSyncing) "Syncing..." else "Sync Now")
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -465,6 +631,18 @@ fun SettingsScreen(
         )
     }
 
+    if (showBackupPinDialog) {
+        com.example.ui.vault.VerifyVaultPinDialog(
+            title = "Verify Vault PIN",
+            subtitle = "Enter your Vault PIN before exporting backup.",
+            onDismiss = { showBackupPinDialog = false },
+            onPinVerified = {
+                showBackupPinDialog = false
+                showBackupDialog = true
+            }
+        )
+    }
+
     // Export Backup Dialog
     if (showBackupDialog) {
         var backupPassword by remember { mutableStateOf("") }
@@ -608,6 +786,124 @@ fun SettingsScreen(
             }
         )
     }
+
+    // Website Drive Sync Connect Dialog
+    if (showWebVaultConnectDialog) {
+        var accountEmail by remember { mutableStateOf("") }
+        var accountPassword by remember { mutableStateOf("") }
+        var vaultPassphrase by remember { mutableStateOf("") }
+        var isConnecting by remember { mutableStateOf(false) }
+        var connectError by remember { mutableStateOf<String?>(null) }
+
+        fun closeAndClearConnectDialog() {
+            accountEmail = ""
+            accountPassword = ""
+            vaultPassphrase = ""
+            connectError = null
+            showWebVaultConnectDialog = false
+        }
+
+        AlertDialog(
+            onDismissRequest = { if (!isConnecting) closeAndClearConnectDialog() },
+            title = { Text("Connect Website Drive sync", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Sign in to your website account and enter your website vault passphrase once. Only your encrypted refresh token and master key are saved.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    OutlinedTextField(
+                        value = accountEmail,
+                        onValueChange = {
+                            accountEmail = it
+                            connectError = null
+                        },
+                        label = { Text("Website Account Email") },
+                        enabled = !isConnecting,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("webvault_email_input")
+                    )
+                    OutlinedTextField(
+                        value = accountPassword,
+                        onValueChange = {
+                            accountPassword = it
+                            connectError = null
+                        },
+                        label = { Text("Account Password") },
+                        enabled = !isConnecting,
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("webvault_password_input")
+                    )
+                    OutlinedTextField(
+                        value = vaultPassphrase,
+                        onValueChange = {
+                            vaultPassphrase = it
+                            connectError = null
+                        },
+                        label = { Text("Website Vault Passphrase") },
+                        enabled = !isConnecting,
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("webvault_passphrase_input")
+                    )
+                    connectError?.let { err ->
+                        Text(
+                            text = err,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.testTag("webvault_connect_error_text")
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = !isConnecting && accountEmail.isNotBlank() && accountPassword.isNotEmpty() && vaultPassphrase.isNotEmpty(),
+                    modifier = Modifier.testTag("webvault_connect_submit_btn"),
+                    onClick = {
+                        isConnecting = true
+                        connectError = null
+                        val passwordChars = accountPassword.toCharArray()
+                        val passphraseChars = vaultPassphrase.toCharArray()
+                        accountPassword = ""
+                        vaultPassphrase = ""
+                        viewModel.connectWebVault(
+                            email = accountEmail.trim(),
+                            passwordChars = passwordChars,
+                            passphraseChars = passphraseChars
+                        ) { res ->
+                            isConnecting = false
+                            if (res.isSuccess) {
+                                Toast.makeText(context, "Website Drive sync connected", Toast.LENGTH_SHORT).show()
+                                closeAndClearConnectDialog()
+                            } else {
+                                connectError = res.exceptionOrNull()?.message ?: "Connection failed"
+                            }
+                        }
+                    }
+                ) {
+                    Text(if (isConnecting) "Connecting..." else "Connect")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !isConnecting,
+                    modifier = Modifier.testTag("webvault_connect_cancel_btn"),
+                    onClick = { closeAndClearConnectDialog() }
+                ) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
 }
 
 @Composable
@@ -718,6 +1014,7 @@ fun SettingsActionRow(
 
 fun formatTimeoutSeconds(seconds: Int): String {
     return when {
+        seconds <= 0 -> "Never"
         seconds < 60 -> "$seconds Sec"
         seconds < 3600 -> "${seconds / 60} Min"
         else -> "${seconds / 3600} Hour"

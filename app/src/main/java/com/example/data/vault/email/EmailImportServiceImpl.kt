@@ -135,13 +135,15 @@ class EmailImportServiceImpl(
             val attachmentId = UUID.randomUUID().toString()
             val mimeType = context.contentResolver.getType(uri) ?: getMimeTypeFromFilename(filename)
 
-            // Save attachment file to storage repository as a Generic payload
+            // Save attachment file to storage repository as an internal EMAIL_ATTACHMENT payload
             val attachmentMeta = BaseVaultItem(
                 id = attachmentId,
                 title = filename,
-                category = VaultCategoryType.DOCUMENTS,
+                displayName = filename,
+                category = VaultCategoryType.EMAIL_ATTACHMENT,
                 status = VaultItemStatus.ACTIVE,
-                sizeBytes = rawBytes.size.toLong()
+                sizeBytes = rawBytes.size.toLong(),
+                parentEmailId = emailItemId
             )
             val attachmentPayload = VaultItemPayload.Generic(metadata = attachmentMeta)
             
@@ -177,39 +179,25 @@ class EmailImportServiceImpl(
             }
 
             val updatedPayload = emailPayload.copy(attachments = updatedAttachments)
-
-            // Save the updated email payload
-            val updateResult = updateEmailAccount(
+            val parentMeta = metadataService.getMetadata(emailItemId).getOrNull()
+            val finalUpdate = updateEmailAccount(
                 itemId = emailItemId,
-                displayName = updatedPayload.displayName,
+                displayName = parentMeta?.title ?: updatedPayload.displayName,
                 contentPayload = updatedPayload,
-                isFavorite = false, // Keep existing values - we will read them from DB or load existing below
-                isPinned = false,
-                tags = emptyList()
+                isFavorite = parentMeta?.isFavorite ?: false,
+                isPinned = parentMeta?.isPinned ?: false,
+                tags = parentMeta?.tags ?: emptyList()
             )
 
-            // Let's actually read existing favorites, pinned, tags so we don't clear them!
-            val parentMeta = metadataService.getMetadata(emailItemId).getOrNull()
-            if (parentMeta != null) {
-                val finalUpdate = updateEmailAccount(
-                    itemId = emailItemId,
-                    displayName = parentMeta.title,
-                    contentPayload = updatedPayload,
-                    isFavorite = parentMeta.isFavorite,
-                    isPinned = parentMeta.isPinned,
-                    tags = parentMeta.tags
+            if (finalUpdate.isSuccess) {
+                auditLogService?.logEvent(
+                    eventType = AuditEventType.EMAIL_ATTACHMENT_IMPORTED,
+                    description = "Imported attachment $filename to email ${parentMeta?.title ?: updatedPayload.displayName}",
+                    severity = AuditLogSeverity.INFO
                 )
-                if (finalUpdate.isSuccess) {
-                    auditLogService?.logEvent(
-                        eventType = AuditEventType.EMAIL_ATTACHMENT_IMPORTED,
-                        description = "Imported attachment $filename to email ${parentMeta.title}",
-                        severity = AuditLogSeverity.INFO
-                    )
-                    return Result.success(finalUpdate.getOrThrow())
-                }
             }
 
-            return Result.success(updateResult.getOrThrow())
+            return finalUpdate
         } catch (e: Exception) {
             Result.failure(e)
         }

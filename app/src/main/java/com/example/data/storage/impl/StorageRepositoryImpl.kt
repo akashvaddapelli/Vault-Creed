@@ -3,6 +3,7 @@ package com.example.data.storage.impl
 import com.example.data.model.BaseVaultItem
 import com.example.data.model.VaultCategoryType
 import com.example.data.model.VaultItemPayload
+import com.example.data.model.VaultItemStatus
 import com.example.data.storage.contract.EncryptionService
 import com.example.data.storage.contract.IntegrityService
 import com.example.data.storage.contract.MetadataService
@@ -28,7 +29,8 @@ class StorageRepositoryImpl(
     private val encryptionService: EncryptionService,
     private val integrityService: IntegrityService,
     private val trashService: TrashService,
-    private val auditLogService: com.example.data.storage.contract.AuditLogService? = null
+    private val auditLogService: com.example.data.storage.contract.AuditLogService? = null,
+    private val onItemSaved: (suspend (BaseVaultItem) -> Unit)? = null
 ) : StorageRepository {
 
     private val _events = MutableSharedFlow<StorageEvent>(extraBufferCapacity = 64)
@@ -81,10 +83,17 @@ class StorageRepositoryImpl(
             }
 
             val metaImpl = metadataService as? MetadataServiceImpl
-            if (metaImpl != null) {
+            val saveMetaResult = if (metaImpl != null) {
                 metaImpl.saveMetadataWithPayload(updatedPayload)
             } else {
                 metadataService.saveMetadata(updatedMetadata)
+            }
+
+            if (saveMetaResult.isSuccess &&
+                updatedMetadata.status == VaultItemStatus.ACTIVE &&
+                !updatedMetadata.isVersionSnapshot
+            ) {
+                onItemSaved?.invoke(updatedMetadata)
             }
 
             _events.tryEmit(StorageEvent.Imported(item.id, item.category, updatedMetadata.sizeBytes))

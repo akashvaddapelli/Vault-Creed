@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.Flow
  */
 interface MetadataService {
     suspend fun getMetadata(itemId: String): Result<BaseVaultItem?>
+    suspend fun getAllMetadata(): Result<List<BaseVaultItem>>
     suspend fun saveMetadata(metadata: BaseVaultItem): Result<Unit>
     suspend fun updateMetadata(itemId: String, transform: (BaseVaultItem) -> BaseVaultItem): Result<Unit>
     suspend fun deleteMetadata(itemId: String): Result<Unit>

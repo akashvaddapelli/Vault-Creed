@@ -384,13 +384,17 @@ fun ViewEmailCredentialsDialog(
 ) {
     var showSensitiveData by remember { mutableStateOf(false) } // Strict hide-reveal toggle for privacy
 
+    val context = LocalContext.current
     val filePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
-        uri?.let { onAddAttachment(it, "Attachment_${System.currentTimeMillis()}") }
+        uri?.let {
+            val resolvedName = resolveAttachmentDisplayName(context, it)
+                ?: "Attachment_${System.currentTimeMillis()}"
+            onAddAttachment(it, resolvedName)
+        }
     }
 
-    val context = LocalContext.current
     val sessionManager = remember(context) { SessionManager.getInstance(context.applicationContext) }
     val securityPreferences = remember(context) { SecurityPreferences(context.applicationContext) }
 
@@ -686,13 +690,13 @@ fun EmailDeleteConfirmationDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
-        title = { Text(if (isPermanent) "Delete Credentials Permanently" else "Move to Trash") },
+        title = { Text(if (isPermanent) "Delete Credentials Permanently" else "Move to Recently deleted") },
         text = {
             Text(
                 if (isPermanent) {
                     "Are you sure you want to permanently delete \"$title\"? This action is IRREVERSIBLE and will permanently purge all credential backup codes, security questions, and nested encrypted file attachments."
                 } else {
-                    "Are you sure you want to trash \"$title\"? You can restore it anytime within the next 30 days."
+                    "Are you sure you want to move \"$title\" to Recently deleted? You can restore it anytime within the next 30 days."
                 }
             )
         },
@@ -706,7 +710,7 @@ fun EmailDeleteConfirmationDialog(
                     containerColor = if (isPermanent) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
                 )
             ) {
-                Text(if (isPermanent) "Delete" else "Trash")
+                Text(if (isPermanent) "Delete" else "Move")
             }
         },
         dismissButton = {
@@ -715,4 +719,25 @@ fun EmailDeleteConfirmationDialog(
             }
         }
     )
+}
+
+private fun resolveAttachmentDisplayName(context: android.content.Context, uri: Uri): String? {
+    return try {
+        context.contentResolver.query(
+            uri,
+            arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),
+            null,
+            null,
+            null
+        )?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val idx = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                if (idx != -1) cursor.getString(idx)?.takeIf { it.isNotBlank() } else null
+            } else {
+                null
+            }
+        }
+    } catch (_: Exception) {
+        null
+    }
 }

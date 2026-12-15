@@ -20,5 +20,6 @@ enum class VaultCategoryType(val displayName: String) {
     IDENTITY_CARDS("Identity Cards"),
     CERTIFICATES("Digital Certificates"),
     LICENSE_KEYS("License Keys"),
+    EMAIL_ATTACHMENT("Email Attachments"),
     CUSTOM("Custom Category")
 }

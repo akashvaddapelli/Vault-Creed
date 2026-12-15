@@ -31,19 +31,23 @@ object ClipboardSecurityManager {
         val clip = ClipData.newPlainText(label, sensitiveText)
         clipboard.setPrimaryClip(clip)
 
-        // Cancel any pending clear job and schedule new one
+        // Cancel any pending clear job and schedule new one if timeout > 0
         autoClearJob?.cancel()
-        autoClearJob = scope.launch(Dispatchers.Main) {
-            delay(clearDelayMs)
-            try {
-                // Clear clipboard securely if possible
-                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
-                    clipboard.clearPrimaryClip()
-                } else {
-                    clipboard.setPrimaryClip(ClipData.newPlainText("", ""))
-                }
-                onCleared()
-            } catch (_: Exception) {}
+        autoClearJob = null
+
+        if (clearDelayMs > 0L) {
+            autoClearJob = scope.launch(Dispatchers.Main) {
+                delay(clearDelayMs)
+                try {
+                    // Clear clipboard securely if possible
+                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+                        clipboard.clearPrimaryClip()
+                    } else {
+                        clipboard.setPrimaryClip(ClipData.newPlainText("", ""))
+                    }
+                    onCleared()
+                } catch (_: Exception) {}
+            }
         }
     }
 

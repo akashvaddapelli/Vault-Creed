@@ -23,8 +23,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.VaultItemPayload
+import com.example.data.model.VaultItemStatus
 import com.example.data.vault.password.ExpiryStatus
 import com.example.data.vault.password.PasswordExpiry
+import com.example.data.webvault.RecentlyDeletedRetention
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -253,6 +255,17 @@ fun PasswordCard(
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
                                 text = "• Expired",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+                        if (item.metadata.status == VaultItemStatus.TRASHED) {
+                            Spacer(modifier = Modifier.width(6.dp))
+                            val daysLabel = RecentlyDeletedRetention.formatDaysLeftLabel(
+                                item.metadata.deletedAt ?: item.metadata.modifiedAt
+                            )
+                            Text(
+                                text = "• $daysLabel",
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                 color = MaterialTheme.colorScheme.error
                             )

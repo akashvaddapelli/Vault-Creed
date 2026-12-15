@@ -1,6 +1,7 @@
 package com.example.data.storage.db
 
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 
 /**
@@ -70,3 +71,24 @@ data class AuditLogEntity(
     val severity: String,
     val metadataJson: String?
 )
+
+@Entity(
+    tableName = "webvault_sync_jobs",
+    indices = [
+        Index(value = ["itemId"]),
+        Index(value = ["status"])
+    ]
+)
+data class WebVaultSyncJobEntity(
+    @PrimaryKey val id: String,
+    val itemId: String,
+    val driveFileId: String?,
+    val operation: String,
+    val status: String,
+    val indexUpdated: Int = 0,
+    val attempts: Int = 0,
+    val lastError: String? = null,
+    val createdAt: Long,
+    val updatedAt: Long
+)
+

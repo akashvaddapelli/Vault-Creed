@@ -96,6 +96,7 @@ private sealed interface PendingVaultDestination {
     data object VaultHome : PendingVaultDestination
     data class VaultCategory(val category: VaultCategoryType) : PendingVaultDestination
     data class Search(val filters: SearchFilters = SearchFilters()) : PendingVaultDestination
+    data object Settings : PendingVaultDestination
 }
 
 class MainActivity : ComponentActivity() {
@@ -200,7 +201,14 @@ internal fun MainActivityContent(
     vaultPinViewModelOverride: VaultPinViewModel? = null,
     searchViewModelOverride: UniversalSearchViewModel? = null
 ) {
-    AndroidHelperTheme {
+    val settingsViewModel: SettingsViewModel = viewModel(
+        key = "settings_theme",
+        factory = SettingsViewModel.Factory(applicationContext)
+    )
+    val appTheme by settingsViewModel.appTheme.collectAsStateWithLifecycle()
+    val systemDark = androidx.compose.foundation.isSystemInDarkTheme()
+    val darkTheme = SettingsViewModel.computeDarkTheme(appTheme, systemDark)
+    AndroidHelperTheme(darkTheme = darkTheme) {
         val initialScreen = if (securityPreferences.isOnboardingCompleted) {
             AppScreen.DIAGNOSTIC
         } else {
@@ -241,11 +249,6 @@ internal fun MainActivityContent(
                 val searchViewModel: UniversalSearchViewModel = searchViewModelOverride ?: viewModel(
                     key = "search_$dbRebindEpoch",
                     factory = UniversalSearchViewModel.Factory(applicationContext)
-                )
-
-                val settingsViewModel: SettingsViewModel = viewModel(
-                    key = "settings_$dbRebindEpoch",
-                    factory = SettingsViewModel.Factory(applicationContext)
                 )
 
                 val healthViewModel: StorageHealthDashboardViewModel = viewModel(
@@ -337,7 +340,12 @@ internal fun MainActivityContent(
                                 val dao = VaultDatabase.liveVaultDao(applicationContext)
                                 val healthService = StorageHealthServiceImpl(applicationContext, dao)
                                 val metrics = healthService.getStorageHealthMetrics().getOrNull()
-                                val active = dao.getAllItemsSync().filter { it.status == VaultItemStatus.ACTIVE.name }
+                                val allItems = dao.getAllItemsSync()
+                                val hasEmailRows = allItems.any { it.category == VaultCategoryType.EMAILS.name }
+                                val active = allItems.filter {
+                                    it.status == VaultItemStatus.ACTIVE.name &&
+                                        !com.example.data.storage.db.VaultLegacyClassifier.isHiddenFromPrimaryVaultViews(it, hasEmailRows)
+                                }
                                 val favCount = active.count { it.isFavorite }
                                 val recentCount = active.size.coerceAtMost(10)
                                 val totalItems = metrics?.totalEncryptedItems ?: active.size
@@ -559,7 +567,17 @@ internal fun MainActivityContent(
                                     currentScreen = AppScreen.VAULT_PIN
                                 },
                                 onOpenSettings = {
-                                    currentScreen = AppScreen.SETTINGS
+                                    if (!SettingsViewModel.isSensitiveActionAllowed(
+                                            requirePin = settingsViewModel.requirePinForSensitive.value,
+                                            isPinVerified = false
+                                        )
+                                    ) {
+                                        pendingVaultDestination = PendingVaultDestination.Settings
+                                        vaultPinViewModel.resetPinState()
+                                        currentScreen = AppScreen.VAULT_PIN
+                                    } else {
+                                        currentScreen = AppScreen.SETTINGS
+                                    }
                                 },
                                 onOpenAuditCenter = {
                                     currentScreen = AppScreen.AUDIT_CENTER
@@ -589,6 +607,7 @@ internal fun MainActivityContent(
                                             searchViewModel.setFilters(destination.filters)
                                             AppScreen.SEARCH
                                         }
+                                        PendingVaultDestination.Settings -> AppScreen.SETTINGS
                                     }
                                     currentScreen = ProtectedNavigationGuard.resolveScreen(
                                         requestedScreen = targetScreen,
