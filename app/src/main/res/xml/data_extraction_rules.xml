@@ -6,9 +6,7 @@
         <exclude domain="database" path="vault_metadata.db-shm" />
         <exclude domain="file" path="vault" />
         <exclude domain="sharedpref" path="android_helper_security_prefs.xml" />
-        <exclude domain="cache" path="vault_exports" />
-        <exclude domain="cache" path="restore_staging" />
-        <exclude domain="cache" path="backup_export_staging" />
+        <exclude domain="sharedpref" path="webvault_sync_prefs.xml" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="database" path="vault_metadata.db" />
@@ -16,8 +14,6 @@
         <exclude domain="database" path="vault_metadata.db-shm" />
         <exclude domain="file" path="vault" />
         <exclude domain="sharedpref" path="android_helper_security_prefs.xml" />
-        <exclude domain="cache" path="vault_exports" />
-        <exclude domain="cache" path="restore_staging" />
-        <exclude domain="cache" path="backup_export_staging" />
+        <exclude domain="sharedpref" path="webvault_sync_prefs.xml" />
     </device-transfer>
 </data-extraction-rules>

@@ -9,6 +9,7 @@ import com.example.data.model.VaultItemStatus
 import com.example.data.storage.db.VaultDatabase
 import com.example.data.storage.impl.MetadataServiceImpl
 import com.example.data.storage.impl.StorageServiceImpl
+import com.example.data.storage.impl.TrashServiceImpl
 import com.example.data.webvault.*
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -613,6 +614,705 @@ class WebVaultSyncTest {
         // Missing API key -> sync returns success immediately without network calls
         val emptyApiKeyResult = coordinator.runPendingSync()
         assertTrue(emptyApiKeyResult.isSuccess)
+    }
+
+    @Test
+    fun `9 pending uploads survive app restart and resume automatically on startup`() = runBlocking {
+        kotlinx.coroutines.withTimeout(15_000L) {
+        val authClient = FakeWebVaultAuthClient("user@example.com", "pwd")
+        val api = FakeWebVaultApi(newMasterKey(), "pass")
+        var online = false
+
+        val sharedEncryptionService = com.example.data.storage.impl.EncryptionServiceImpl()
+        val firstCoordinator = WebVaultSyncCoordinator(
+            context = context,
+            store = store,
+            authClient = authClient,
+            api = api,
+            encryptionService = sharedEncryptionService,
+            apiKeyProvider = { "key" },
+            isOnline = { online }
+        )
+        firstCoordinator.connect("user@example.com", "pwd".toCharArray(), "pass".toCharArray()).getOrThrow()
+
+        val itemId = UUID.randomUUID().toString()
+        val payloadText = "Persist across restart payload"
+        val encBytes = firstCoordinator.encryptionService.encrypt(payloadText.toByteArray(Charsets.UTF_8)).getOrThrow()
+        StorageServiceImpl(context).writeEncryptedPayload(itemId, encBytes).getOrThrow()
+        MetadataServiceImpl(db.vaultDao()).saveMetadata(
+            BaseVaultItem(
+                id = itemId,
+                title = "Restart Item",
+                displayName = "Restart.txt",
+                category = VaultCategoryType.DOCUMENTS,
+                createdAt = 1_000_000L,
+                modifiedAt = 1_000_000L,
+                isFavorite = false,
+                sizeBytes = payloadText.length.toLong(),
+                status = VaultItemStatus.ACTIVE
+            )
+        ).getOrThrow()
+
+        firstCoordinator.enqueueUpload(itemId)
+        assertEquals(1, db.webVaultSyncJobDao().observePendingUploadCount().first())
+
+        // Simulate app process termination & restart (close DB singleton and discard in-memory coordinator)
+        VaultDatabase.checkpointIfOpen(context)
+        VaultDatabase.closeAndClearInstance()
+
+        online = true
+        val reopenedDb = VaultDatabase.getInstance(context)
+        assertEquals(1, reopenedDb.webVaultSyncJobDao().observePendingUploadCount().first())
+
+        val restartedCoordinator = WebVaultSyncCoordinator(
+            context = context,
+            store = store,
+            authClient = authClient,
+            api = api,
+            encryptionService = sharedEncryptionService,
+            apiKeyProvider = { "key" },
+            isOnline = { online }
+        )
+        restartedCoordinator.triggerStartupSyncIfReady()
+
+        // Wait briefly for IO coroutine to complete startup sync
+        val deadline = System.currentTimeMillis() + 5_000L
+        while (reopenedDb.webVaultSyncJobDao().observePendingCount().first() > 0 &&
+            System.currentTimeMillis() < deadline
+        ) {
+            kotlinx.coroutines.delay(25L)
+        }
+
+        assertEquals(0, reopenedDb.webVaultSyncJobDao().observePendingUploadCount().first())
+        val updatedMeta = MetadataServiceImpl(reopenedDb.vaultDao()).getMetadata(itemId).getOrThrow()
+        assertNotNull(updatedMeta?.driveFileId)
+        assertTrue(api.uploadedFiles.containsKey(updatedMeta!!.driveFileId!!))
+        }
+    }
+
+    @Test
+    fun `10 upload failures use exponential backoff and retry when network returns or Sync now runs`() = runBlocking {
+        val authClient = FakeWebVaultAuthClient("user@example.com", "pwd")
+        val baseApi = FakeWebVaultApi(newMasterKey(), "pass")
+        var failUpload = true
+        var uploadCalls = 0
+        var nowMs = 1_000_000L
+
+        val flakyApi = object : WebVaultApi by baseApi {
+            override suspend fun requestUploadUrl(idToken: String, sizeBytes: Long): Result<UploadUrlResponse> {
+                uploadCalls++
+                return if (failUpload) {
+                    Result.failure(java.io.IOException("Simulated transient 503"))
+                } else {
+                    baseApi.requestUploadUrl(idToken, sizeBytes)
+                }
+            }
+        }
+
+        val coordinator = WebVaultSyncCoordinator(
+            context = context,
+            store = store,
+            authClient = authClient,
+            api = flakyApi,
+            apiKeyProvider = { "key" },
+            clock = { nowMs },
+            isOnline = { true },
+            backoffBaseMs = 5_000L,
+            backoffMaxMs = 60_000L
+        )
+        assertEquals(5_000L, coordinator.computeBackoffMs(1))
+        assertEquals(10_000L, coordinator.computeBackoffMs(2))
+        assertEquals(20_000L, coordinator.computeBackoffMs(3))
+
+        coordinator.connect("user@example.com", "pwd".toCharArray(), "pass".toCharArray()).getOrThrow()
+
+        val itemId = UUID.randomUUID().toString()
+        val encBytes = coordinator.encryptionService.encrypt("Retry payload".toByteArray()).getOrThrow()
+        StorageServiceImpl(context).writeEncryptedPayload(itemId, encBytes).getOrThrow()
+        MetadataServiceImpl(db.vaultDao()).saveMetadata(
+            BaseVaultItem(
+                id = itemId,
+                title = "Retry Item",
+                displayName = "Retry.txt",
+                category = VaultCategoryType.DOCUMENTS,
+                createdAt = nowMs,
+                modifiedAt = nowMs,
+                isFavorite = false,
+                sizeBytes = 13L,
+                status = VaultItemStatus.ACTIVE
+            )
+        ).getOrThrow()
+
+        // First upload failure while online -> enters FAILED with attempt = 1
+        coordinator.enqueueUpload(itemId)
+        val failRes = coordinator.runPendingSync(forceImmediate = false)
+        assertTrue(failRes.isFailure)
+        val jobsAfterFirstFail = db.webVaultSyncJobDao().getJobsForItemSync(itemId)
+        assertEquals(SyncJobStatus.FAILED.name, jobsAfterFirstFail.single().status)
+        assertEquals(1, jobsAfterFirstFail.single().attempts)
+        val callsAfterFirstFail = uploadCalls
+
+        // Inside 5s backoff window -> automatic sync skips job
+        nowMs += 2_000L
+        coordinator.runPendingSync(forceImmediate = false)
+        assertEquals(callsAfterFirstFail, uploadCalls)
+        assertEquals(1, db.webVaultSyncJobDao().getJobsForItemSync(itemId).single().attempts)
+
+        // Advance past 5s backoff window while still failing -> attempts becomes 2, backoff becomes 10s
+        nowMs += 4_000L
+        coordinator.runPendingSync(forceImmediate = false)
+        assertEquals(callsAfterFirstFail + 1, uploadCalls)
+        assertEquals(2, db.webVaultSyncJobDao().getJobsForItemSync(itemId).single().attempts)
+
+        // Network returns while inside the 10s backoff -> onNetworkAvailable retries immediately and succeeds
+        failUpload = false
+        nowMs += 1_000L
+        coordinator.onNetworkAvailable()
+        val deadline = System.currentTimeMillis() + 5_000L
+        while (db.webVaultSyncJobDao().observePendingCount().first() > 0 &&
+            System.currentTimeMillis() < deadline
+        ) {
+            kotlinx.coroutines.delay(25L)
+        }
+        assertEquals(0, db.webVaultSyncJobDao().observePendingCount().first())
+        assertNotNull(MetadataServiceImpl(db.vaultDao()).getMetadata(itemId).getOrThrow()?.driveFileId)
+    }
+
+    @Test
+    fun `11 large over-1MB v2 file streams in 1MB chunks and failed upload leaves local file untouched`() = runBlocking {
+        val authClient = FakeWebVaultAuthClient("user@example.com", "pwd")
+        val baseApi = FakeWebVaultApi(newMasterKey(), "pass")
+        val encryptionService = com.example.data.storage.impl.EncryptionServiceImpl()
+        val storageService = StorageServiceImpl(context)
+
+        // Build > 2.5 MiB deterministic payload (3 AHF1 chunks at 1 MiB chunk size)
+        val largeSize = (2 * 1024 * 1024) + 600_000
+        val plainBytes = ByteArray(largeSize) { idx -> ((idx * 31) and 0xFF).toByte() }
+        val expectedPlainSha = sha256Hex(plainBytes)
+
+        val itemId = UUID.randomUUID().toString()
+        storageService.writeEncryptedPayloadStreaming(itemId) { tempFile ->
+            val encRes = com.example.data.vault.video.ChunkedVideoCrypto.encryptStreamToFile(
+                inputStream = ByteArrayInputStream(plainBytes),
+                outputFile = tempFile,
+                fileId = itemId,
+                encryptionService = encryptionService
+            )
+            if (encRes.isSuccess) Result.success(Unit) else Result.failure(encRes.exceptionOrNull()!!)
+        }.getOrThrow()
+
+        MetadataServiceImpl(db.vaultDao()).saveMetadata(
+            BaseVaultItem(
+                id = itemId,
+                title = "Large Video",
+                displayName = "LargeVideo.mp4",
+                category = VaultCategoryType.VIDEOS,
+                createdAt = 1_000_000L,
+                modifiedAt = 1_000_000L,
+                isFavorite = false,
+                sizeBytes = largeSize.toLong(),
+                status = VaultItemStatus.ACTIVE
+            )
+        ).getOrThrow()
+
+        val localFile = storageService.resolvePayloadFileForRead(itemId).getOrThrow()
+        val localShaBefore = sha256Hex(localFile.readBytes())
+
+        // Spin up local HTTP server that returns 500 first, then accepts real streaming PUT upload
+        assertEquals(1024 * 1024, HttpWebVaultApi.STREAM_BUFFER_SIZE)
+        val receivedUpload = java.io.ByteArrayOutputStream()
+        var returnServerError = true
+        val server = java.net.ServerSocket(0)
+        val serverPort = server.localPort
+        val serverThread = Thread {
+            while (!server.isClosed) {
+                try {
+                    val sock = server.accept()
+                    val input = sock.getInputStream()
+                    val headerBuf = ByteArray(8192)
+                    var headerEnd = -1
+                    var totalRead = 0
+                    while (totalRead < headerBuf.size) {
+                        val b = input.read()
+                        if (b == -1) break
+                        headerBuf[totalRead++] = b.toByte()
+                        if (totalRead >= 4 &&
+                            headerBuf[totalRead - 4] == '\r'.code.toByte() &&
+                            headerBuf[totalRead - 3] == '\n'.code.toByte() &&
+                            headerBuf[totalRead - 2] == '\r'.code.toByte() &&
+                            headerBuf[totalRead - 1] == '\n'.code.toByte()
+                        ) {
+                            headerEnd = totalRead
+                            break
+                        }
+                    }
+                    val headersText = String(headerBuf, 0, headerEnd.coerceAtLeast(0), Charsets.US_ASCII)
+                    val contentLength = Regex("(?im)^Content-Length:\\s*(\\d+)")
+                        .find(headersText)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
+                    var remaining = contentLength
+                    val chunkBuf = ByteArray(65536)
+                    if (!returnServerError) {
+                        receivedUpload.reset()
+                    }
+                    while (remaining > 0) {
+                        val n = input.read(chunkBuf, 0, minOf(chunkBuf.size.toLong(), remaining).toInt())
+                        if (n <= 0) break
+                        if (!returnServerError) {
+                            receivedUpload.write(chunkBuf, 0, n)
+                        }
+                        remaining -= n
+                    }
+                    val resp = if (returnServerError) {
+                        "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    } else {
+                        val json = "{\"id\":\"streamed_large_id\"}"
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${json.length}\r\nConnection: close\r\n\r\n$json"
+                    }
+                    sock.getOutputStream().write(resp.toByteArray(Charsets.US_ASCII))
+                    sock.getOutputStream().flush()
+                    sock.close()
+                } catch (_: Exception) {
+                }
+            }
+        }
+        serverThread.isDaemon = true
+        serverThread.start()
+
+        try {
+            val realUploadHttpApi = HttpWebVaultApi(baseUrl = "http://127.0.0.1:$serverPort")
+            val hybridApi = object : WebVaultApi by baseApi {
+                override suspend fun requestUploadUrl(idToken: String, sizeBytes: Long): Result<UploadUrlResponse> {
+                    return Result.success(UploadUrlResponse(url = "http://127.0.0.1:$serverPort/upload", id = "streamed_large_id"))
+                }
+
+                override suspend fun uploadEncryptedFile(idToken: String, uploadUrl: String, file: File): Result<String> {
+                    return realUploadHttpApi.uploadEncryptedFile(idToken, uploadUrl, file)
+                }
+            }
+
+            val stagingDir = File(context.cacheDir, "webvault_test/staging_large").apply { mkdirs() }
+            val coordinator = WebVaultSyncCoordinator(
+                context = context,
+                store = store,
+                authClient = authClient,
+                api = hybridApi,
+                encryptionService = encryptionService,
+                apiKeyProvider = { "key" },
+                isOnline = { true },
+                stagingDir = stagingDir
+            )
+            coordinator.connect("user@example.com", "pwd".toCharArray(), "pass".toCharArray()).getOrThrow()
+
+            // A: Failing upload preserves local encrypted file untouched & leaves driveFileId null & cleans staging
+            coordinator.enqueueUpload(itemId)
+            val failedResult = coordinator.runPendingSync(forceImmediate = true)
+            assertTrue(failedResult.isFailure)
+            assertEquals(localShaBefore, sha256Hex(localFile.readBytes()))
+            assertNull(MetadataServiceImpl(db.vaultDao()).getMetadata(itemId).getOrThrow()?.driveFileId)
+            assertEquals(0, stagingDir.listFiles()?.count { it.name.endsWith(".ahf1") } ?: 0)
+
+            // B: Succeeding upload streams 3 AHF1 chunks (1 MB each) end-to-end
+            returnServerError = false
+            val okResult = coordinator.runPendingSync(forceImmediate = true)
+            assertTrue(okResult.isSuccess)
+
+            val uploadedBytes = receivedUpload.toByteArray()
+            assertTrue(uploadedBytes.size > largeSize)
+            assertEquals('A'.code.toByte(), uploadedBytes[0])
+            assertEquals('H'.code.toByte(), uploadedBytes[1])
+            assertEquals('F'.code.toByte(), uploadedBytes[2])
+            assertEquals('1'.code.toByte(), uploadedBytes[3])
+
+            val remoteIndex = WebVaultFormat.decodeIndex(baseApi.remoteIndexBytes!!, baseApi.masterKey)
+            val entry = remoteIndex.files.first { it.id == "streamed_large_id" }
+            assertEquals(largeSize.toLong(), entry.size)
+
+            val decryptedOut = ByteArrayOutputStream()
+            val decryptedSize = WebVaultFormat.decryptFileStream(
+                input = ByteArrayInputStream(uploadedBytes),
+                output = decryptedOut,
+                fileKey = entry.decodeFileKey()
+            )
+            assertEquals(largeSize.toLong(), decryptedSize)
+            assertEquals(expectedPlainSha, sha256Hex(decryptedOut.toByteArray()))
+        } finally {
+            server.close()
+        }
+    }
+
+    @Test
+    fun `12 privacy sanitizer scrubs API keys passwords passphrases tokens and file keys from errors prefs logs and DB`() = runBlocking {
+        val secretApiKey = "AIzaSySecretFirebaseKey987654"
+        val secretPassword = "MyTopSecretPassword!88"
+        val secretPassphrase = "MyVaultSecretPassphrase#99"
+        val secretRefreshToken = "refresh-tok-secret-xyz-111"
+        val secretIdToken = "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.secretSig999"
+
+        val leakyAuthClient = object : WebVaultAuthClient {
+            override suspend fun signInWithPassword(
+                apiKey: String,
+                email: String,
+                passwordChars: CharArray
+            ): Result<FirebaseSignInResult> {
+                passwordChars.fill('\u0000')
+                return Result.failure(
+                    java.io.IOException(
+                        "Failed POST https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=$secretApiKey body password=$secretPassword"
+                    )
+                )
+            }
+
+            override suspend fun refreshIdToken(apiKey: String, refreshToken: String): Result<FirebaseRefreshResult> {
+                return Result.failure(
+                    java.io.IOException(
+                        "POST https://securetoken.googleapis.com/v1/token?key=$secretApiKey failed refresh_token=$secretRefreshToken Authorization: Bearer $secretIdToken"
+                    )
+                )
+            }
+        }
+
+        val api = FakeWebVaultApi(newMasterKey(), secretPassphrase)
+        val coordinator = WebVaultSyncCoordinator(
+            context = context,
+            store = store,
+            authClient = leakyAuthClient,
+            api = api,
+            apiKeyProvider = { secretApiKey },
+            isOnline = { true }
+        )
+
+        // 1. Connect failure with leaky URL/password/API key in cause/message
+        org.robolectric.shadows.ShadowLog.clear()
+        val connectFail = coordinator.connect(
+            email = "user@example.com",
+            passwordChars = secretPassword.toCharArray(),
+            passphraseChars = secretPassphrase.toCharArray()
+        )
+        assertTrue(connectFail.isFailure)
+        val connectErr = connectFail.exceptionOrNull()!!
+        val connectErrText = "${connectErr.message} ${connectErr.cause?.message.orEmpty()}"
+        assertFalse(connectErrText.contains(secretApiKey))
+        assertFalse(connectErrText.contains(secretPassword))
+        assertFalse(connectErrText.contains(secretPassphrase))
+        assertNull(connectErr.cause)
+
+        // 2. Real HttpWebVaultAuthClient failure (unreachable localhost port / leaky HTTP error)
+        val realHttpAuth = HttpWebVaultAuthClient()
+        val refreshErr = realHttpAuth.refreshIdToken(secretApiKey, secretRefreshToken).exceptionOrNull()!!
+        assertFalse(refreshErr.message.orEmpty().contains(secretApiKey))
+        assertFalse(refreshErr.message.orEmpty().contains(secretRefreshToken))
+
+        // 3. Connected sync failure during upload/refresh
+        val workingAuth = FakeWebVaultAuthClient("user@example.com", secretPassword)
+        val leakyUploadApi = object : WebVaultApi by api {
+            override suspend fun requestUploadUrl(idToken: String, sizeBytes: Long): Result<UploadUrlResponse> {
+                return Result.failure(
+                    java.io.IOException("Upload failed with Bearer $secretIdToken and refresh_token=$secretRefreshToken")
+                )
+            }
+        }
+        val uploadCoordinator = WebVaultSyncCoordinator(
+            context = context,
+            store = store,
+            authClient = workingAuth,
+            api = leakyUploadApi,
+            apiKeyProvider = { secretApiKey },
+            isOnline = { true }
+        )
+        uploadCoordinator.connect(
+            email = "user@example.com",
+            passwordChars = secretPassword.toCharArray(),
+            passphraseChars = secretPassphrase.toCharArray()
+        ).getOrThrow()
+
+        val itemId = UUID.randomUUID().toString()
+        val enc = uploadCoordinator.encryptionService.encrypt("Secret content".toByteArray()).getOrThrow()
+        StorageServiceImpl(context).writeEncryptedPayload(itemId, enc).getOrThrow()
+        MetadataServiceImpl(db.vaultDao()).saveMetadata(
+            BaseVaultItem(
+                id = itemId,
+                title = "Privacy Doc",
+                displayName = "Privacy.txt",
+                category = VaultCategoryType.DOCUMENTS,
+                createdAt = 1_000L,
+                modifiedAt = 1_000L,
+                isFavorite = false,
+                sizeBytes = 14L,
+                status = VaultItemStatus.ACTIVE
+            )
+        ).getOrThrow()
+
+        uploadCoordinator.enqueueUpload(itemId)
+        val syncFail = uploadCoordinator.runPendingSync(forceImmediate = true)
+        assertTrue(syncFail.isFailure)
+
+        val sensitiveNeedles = listOf(secretApiKey, secretPassword, secretPassphrase, secretRefreshToken, secretIdToken)
+        val masterKeyB64 = WebVaultBase64.encode(store.getMasterKey()!!)
+
+        val allErrorAndStorageText = buildString {
+            appendLine(syncFail.exceptionOrNull()?.message.orEmpty())
+            appendLine(store.getLastError().orEmpty())
+            appendLine(uploadCoordinator.uiState.value.lastError.orEmpty())
+            appendLine(context.getSharedPreferences("webvault_test_prefs", Context.MODE_PRIVATE).all.toString())
+            db.webVaultSyncJobDao().getJobsForItemSync(itemId).forEach { appendLine(it.lastError.orEmpty()) }
+            db.auditLogDao().getAuditLogs(100).first().forEach {
+                appendLine(it.description)
+                appendLine(it.metadataJson.orEmpty())
+            }
+            org.robolectric.shadows.ShadowLog.getLogs().forEach { appendLine("${it.tag}: ${it.msg}") }
+        }
+        for (needle in sensitiveNeedles + masterKeyB64) {
+            assertFalse("Secret leaked: $needle", allErrorAndStorageText.contains(needle))
+        }
+    }
+
+    @Test
+    fun `13 website index compatibility keeps exact 6 fields preserves unknown fields handles restore purge and 30-day retention`() = runBlocking {
+        var nowMs = 1_000_000L
+        val authClient = FakeWebVaultAuthClient("user@example.com", "pwd")
+        val api = FakeWebVaultApi(newMasterKey(), "pass")
+
+        // Seed remote index with unknown root fields AND an existing website entry with unknown fields
+        val preExistingJson = org.json.JSONObject().apply {
+            put("v", 1)
+            put("websiteLayout", "grid-v2")
+            put("files", org.json.JSONArray().apply {
+                put(org.json.JSONObject().apply {
+                    put("id", "web_item_1")
+                    put("name", "WebNote.md")
+                    put("type", "text/markdown")
+                    put("size", 128)
+                    put("added", "2026-01-01T00:00:00.000Z")
+                    put("k", WebVaultBase64.encode(newMasterKey()))
+                    put("folder", "Personal")
+                    put("starColor", "gold")
+                })
+            })
+        }.toString()
+        api.remoteIndexBytes = WebVaultFormat.encodeIndex(WebVaultFormat.decodeIndexJson(preExistingJson), api.masterKey)
+
+        val coordinator = WebVaultSyncCoordinator(
+            context = context,
+            store = store,
+            authClient = authClient,
+            api = api,
+            apiKeyProvider = { "key" },
+            clock = { nowMs },
+            isOnline = { true }
+        )
+        coordinator.connect("user@example.com", "pwd".toCharArray(), "pass".toCharArray()).getOrThrow()
+
+        val storageService = StorageServiceImpl(context)
+        val metadataService = MetadataServiceImpl(db.vaultDao())
+        val trashService = TrashServiceImpl(
+            vaultDao = db.vaultDao(),
+            metadataService = metadataService,
+            storageService = storageService,
+            clock = { nowMs },
+            syncListener = coordinator.asTrashSyncListener()
+        )
+
+        // 1. Upload active item -> verify exact 6 keys (id, name, type, size, added, k), NO "deleted", unknown root/web fields kept
+        val item1 = UUID.randomUUID().toString()
+        val item1Bytes = "Index schema test payload".toByteArray()
+        storageService.writeEncryptedPayload(item1, coordinator.encryptionService.encrypt(item1Bytes).getOrThrow()).getOrThrow()
+        storageService.updateLifecycleState(item1, com.example.data.storage.model.VaultFileLifecycleState.AVAILABLE).getOrThrow()
+        metadataService.saveMetadataWithPayload(
+            VaultItemPayload.Document(
+                metadata = BaseVaultItem(
+                    id = item1,
+                    title = "Schema Doc",
+                    displayName = "SchemaDoc.pdf",
+                    category = VaultCategoryType.DOCUMENTS,
+                    createdAt = nowMs,
+                    modifiedAt = nowMs,
+                    isFavorite = false,
+                    sizeBytes = item1Bytes.size.toLong(),
+                    status = VaultItemStatus.ACTIVE
+                ),
+                documentType = com.example.data.model.DocumentType.PDF,
+                mimeType = "application/pdf",
+                extension = "pdf"
+            )
+        ).getOrThrow()
+        coordinator.enqueueUpload(item1)
+        assertTrue(coordinator.runPendingSync(forceImmediate = true).isSuccess)
+
+        val driveId1 = metadataService.getMetadata(item1).getOrThrow()!!.driveFileId!!
+        val idxAfterUpload = WebVaultFormat.decodeIndex(api.remoteIndexBytes!!, api.masterKey)
+        val idxJsonObj = org.json.JSONObject(WebVaultFormat.encodeIndexJson(idxAfterUpload))
+        assertEquals("grid-v2", idxJsonObj.getString("websiteLayout"))
+        val filesArr = idxJsonObj.getJSONArray("files")
+        assertEquals(2, filesArr.length())
+
+        val webEntryJson = (0 until filesArr.length()).map { filesArr.getJSONObject(it) }.first { it.getString("id") == "web_item_1" }
+        assertEquals("Personal", webEntryJson.getString("folder"))
+        assertEquals("gold", webEntryJson.getString("starColor"))
+
+        val appEntryJson = (0 until filesArr.length()).map { filesArr.getJSONObject(it) }.first { it.getString("id") == driveId1 }
+        val appEntryKeys = appEntryJson.keys().asSequence().toSet()
+        assertEquals(setOf("id", "name", "type", "size", "added", "k"), appEntryKeys)
+
+        // 2. Move to trash with /api/status trash = false -> adds "deleted" ISO field, NEVER calls /api/delete
+        api.statusTrash = false
+        api.deleteCalledCount = 0
+        trashService.moveToTrash(item1).getOrThrow()
+        assertTrue(coordinator.runPendingSync(forceImmediate = true).isSuccess)
+        assertEquals(0, api.deleteCalledCount)
+        val trashedIdx = WebVaultFormat.decodeIndex(api.remoteIndexBytes!!, api.masterKey)
+        assertNotNull(trashedIdx.files.first { it.id == driveId1 }.deletedAtIso())
+
+        // 3. Restore while /api/restore returns 404 -> removes "deleted" from index, stays pending, retries & completes on 200
+        api.restoreOrPurge404 = true
+        trashService.restoreFromTrash(item1).getOrThrow()
+        coordinator.runPendingSync(forceImmediate = true)
+        val restoredIdx = WebVaultFormat.decodeIndex(api.remoteIndexBytes!!, api.masterKey)
+        assertNull(restoredIdx.files.first { it.id == driveId1 }.deletedAtIso())
+        assertEquals(1, db.webVaultSyncJobDao().observeWaitingServerUpdateCount().first())
+
+        api.restoreOrPurge404 = false
+        assertTrue(coordinator.runPendingSync(forceImmediate = true).isSuccess)
+        assertEquals(0, db.webVaultSyncJobDao().observePendingCount().first())
+
+        // 4. Move to trash, advance clock 30 days -> auto-expiry removes entry from index & purges on retry after 404
+        api.statusTrash = true
+        storageService.updateLifecycleState(item1, com.example.data.storage.model.VaultFileLifecycleState.AVAILABLE).getOrThrow()
+        trashService.moveToTrash(item1).getOrThrow()
+        assertTrue(coordinator.runPendingSync(forceImmediate = true).isSuccess)
+
+        nowMs += RecentlyDeletedRetention.RETENTION_WINDOW_MS + 5_000L
+        api.restoreOrPurge404 = true
+        coordinator.runPendingSync(forceImmediate = true)
+        val afterExpiryIdx = WebVaultFormat.decodeIndex(api.remoteIndexBytes!!, api.masterKey)
+        assertFalse(afterExpiryIdx.files.any { it.id == driveId1 })
+        assertNull(metadataService.getMetadata(item1).getOrThrow())
+        assertEquals(1, db.webVaultSyncJobDao().observeWaitingServerUpdateCount().first())
+
+        api.restoreOrPurge404 = false
+        assertTrue(coordinator.runPendingSync(forceImmediate = true).isSuccess)
+        assertEquals(0, db.webVaultSyncJobDao().observePendingCount().first())
+
+        // 5. Delete forever directly on another item removes it from index and calls /api/purge
+        val item2 = UUID.randomUUID().toString()
+        val item2Bytes = "Delete forever payload".toByteArray()
+        storageService.writeEncryptedPayload(item2, coordinator.encryptionService.encrypt(item2Bytes).getOrThrow()).getOrThrow()
+        metadataService.saveMetadata(
+            BaseVaultItem(
+                id = item2,
+                title = "Purge Direct",
+                displayName = "PurgeDirect.txt",
+                category = VaultCategoryType.DOCUMENTS,
+                createdAt = nowMs,
+                modifiedAt = nowMs,
+                isFavorite = false,
+                sizeBytes = item2Bytes.size.toLong(),
+                status = VaultItemStatus.ACTIVE
+            )
+        ).getOrThrow()
+        coordinator.enqueueUpload(item2)
+        assertTrue(coordinator.runPendingSync(forceImmediate = true).isSuccess)
+        val driveId2 = metadataService.getMetadata(item2).getOrThrow()!!.driveFileId!!
+        val purgeCountBefore = api.purgeCalledCount
+        trashService.permanentlyDelete(item2).getOrThrow()
+        assertTrue(coordinator.runPendingSync(forceImmediate = true).isSuccess)
+        assertEquals(purgeCountBefore + 1, api.purgeCalledCount)
+        val finalIdx = WebVaultFormat.decodeIndex(api.remoteIndexBytes!!, api.masterKey)
+        assertFalse(finalIdx.files.any { it.id == driveId2 })
+    }
+
+    @Test
+    fun `14 SettingsViewModel Website Drive sync state exposes email last sync pending uploads and Disconnect wipes keys`() = runBlocking {
+        kotlinx.coroutines.withTimeout(15_000L) {
+            val nowMs = 1_765_000_000_000L
+            val authClient = FakeWebVaultAuthClient("driveuser@example.com", "pwd")
+            val api = FakeWebVaultApi(newMasterKey(), "pass")
+            var online = false
+
+            val coordinator = WebVaultSyncCoordinator(
+                context = context,
+                store = store,
+                authClient = authClient,
+                api = api,
+                apiKeyProvider = { "key" },
+                clock = { nowMs },
+                isOnline = { online }
+            )
+
+            val settingsVm = com.example.ui.settings.SettingsViewModel(
+                context = context,
+                securityPreferences = com.example.data.SecurityPreferences(context),
+                webVaultSyncCoordinator = coordinator
+            )
+
+            suspend fun awaitCondition(predicate: () -> Boolean) {
+                val deadline = System.currentTimeMillis() + 5_000L
+                while (!predicate() && System.currentTimeMillis() < deadline) {
+                    org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                    kotlinx.coroutines.delay(20L)
+                }
+                org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                assertTrue("Timed out awaiting expected state", predicate())
+            }
+
+            var connectFinished = false
+            settingsVm.connectWebVault(
+                email = "driveuser@example.com",
+                passwordChars = "pwd".toCharArray(),
+                passphraseChars = "pass".toCharArray()
+            ) { res ->
+                assertTrue(res.isSuccess)
+                connectFinished = true
+            }
+            awaitCondition { connectFinished }
+            awaitCondition {
+                coordinator.uiState.value.isConnected &&
+                    coordinator.uiState.value.connectedEmail == "driveuser@example.com"
+            }
+            assertEquals("driveuser@example.com", store.getConnectedEmail())
+
+            // Enqueue 1 upload while offline -> pendingUploadCount == 1
+            val itemId = UUID.randomUUID().toString()
+            val enc = coordinator.encryptionService.encrypt("Settings card payload".toByteArray()).getOrThrow()
+            StorageServiceImpl(context).writeEncryptedPayload(itemId, enc).getOrThrow()
+            MetadataServiceImpl(db.vaultDao()).saveMetadata(
+                BaseVaultItem(
+                    id = itemId,
+                    title = "Card Item",
+                    displayName = "CardItem.txt",
+                    category = VaultCategoryType.DOCUMENTS,
+                    createdAt = nowMs,
+                    modifiedAt = nowMs,
+                    isFavorite = false,
+                    sizeBytes = 21L,
+                    status = VaultItemStatus.ACTIVE
+                )
+            ).getOrThrow()
+            coordinator.enqueueUpload(itemId)
+            awaitCondition { coordinator.uiState.value.pendingUploadCount == 1 }
+
+            // Go online and invoke Sync now
+            online = true
+            settingsVm.syncWebVaultNow()
+            awaitCondition {
+                coordinator.uiState.value.pendingUploadCount == 0 &&
+                    coordinator.uiState.value.lastSyncEpochMs != null
+            }
+            assertEquals(nowMs, coordinator.uiState.value.lastSyncEpochMs)
+
+            // Disconnect wipes stored tokens, encrypted email, and keystore key
+            settingsVm.disconnectWebVault()
+            awaitCondition { !coordinator.uiState.value.isConnected }
+            assertNull(coordinator.uiState.value.connectedEmail)
+            assertNull(store.getRefreshToken())
+            assertNull(store.getMasterKey())
+            assertNull(store.getConnectedEmail())
+            assertNull(testKeyProvider.getExistingKey())
+        }
+    }
+
+    private fun sha256Hex(bytes: ByteArray): String {
+        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
+        return digest.joinToString("") { "%02x".format(it) }
     }
 
     private fun newMasterKey(): ByteArray = WebVaultFormat.generateRandomKey()

@@ -197,7 +197,7 @@ class SettingsViewModel(
     fun syncWebVaultNow() {
         val coordinator = webVaultSyncCoordinator ?: return
         viewModelScope.launch {
-            coordinator.runPendingSync()
+            coordinator.runPendingSync(forceImmediate = true)
         }
     }
 

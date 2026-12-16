@@ -82,8 +82,12 @@ class HttpWebVaultAuthClient(
             client.newCall(request).execute().use { response ->
                 val rawBody = response.body?.string().orEmpty()
                 if (!response.isSuccessful) {
-                    val message = extractFirebaseErrorMessage(rawBody) ?: "Sign-in failed (HTTP ${response.code})"
-                    return@withContext Result.failure(IOException(message))
+                    val rawMessage = extractFirebaseErrorMessage(rawBody) ?: "Sign-in failed (HTTP ${response.code})"
+                    val safeMessage = WebVaultSecretSanitizer.sanitizeMessage(
+                        rawMessage,
+                        listOfNotNull(apiKey, passwordStr)
+                    )
+                    return@withContext Result.failure(IOException(safeMessage))
                 }
                 val parsed = JSONObject(rawBody)
                 val idToken = parsed.optString("idToken", "")
@@ -101,7 +105,14 @@ class HttpWebVaultAuthClient(
                 )
             }
         } catch (e: Exception) {
-            Result.failure(e)
+            val encodedKey = runCatching { URLEncoder.encode(apiKey.trim(), "UTF-8") }.getOrNull()
+            Result.failure(
+                WebVaultSecretSanitizer.sanitizeThrowable(
+                    e,
+                    listOfNotNull(apiKey.trim(), encodedKey, passwordStr),
+                    "Authentication request failed"
+                )
+            )
         } finally {
             passwordChars.fill('\u0000')
             bodyBytes?.fill(0)
@@ -134,8 +145,12 @@ class HttpWebVaultAuthClient(
             client.newCall(request).execute().use { response ->
                 val rawBody = response.body?.string().orEmpty()
                 if (!response.isSuccessful) {
-                    val message = extractFirebaseErrorMessage(rawBody) ?: "Token refresh failed (HTTP ${response.code})"
-                    return@withContext Result.failure(IOException(message))
+                    val rawMessage = extractFirebaseErrorMessage(rawBody) ?: "Token refresh failed (HTTP ${response.code})"
+                    val safeMessage = WebVaultSecretSanitizer.sanitizeMessage(
+                        rawMessage,
+                        listOf(apiKey.trim(), refreshToken)
+                    )
+                    return@withContext Result.failure(IOException(safeMessage))
                 }
                 val parsed = JSONObject(rawBody)
                 val idToken = parsed.optString("id_token", "")
@@ -153,7 +168,14 @@ class HttpWebVaultAuthClient(
                 )
             }
         } catch (e: Exception) {
-            Result.failure(e)
+            val encodedKey = runCatching { URLEncoder.encode(apiKey.trim(), "UTF-8") }.getOrNull()
+            Result.failure(
+                WebVaultSecretSanitizer.sanitizeThrowable(
+                    e,
+                    listOfNotNull(apiKey.trim(), encodedKey, refreshToken),
+                    "Token refresh request failed"
+                )
+            )
         }
     }
 

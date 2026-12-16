@@ -61,7 +61,7 @@ class HttpWebVaultApi(
         private const val HEADER_INDEX_VERSION = "X-Index-Version"
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
         private val OCTET_STREAM_MEDIA_TYPE = "application/octet-stream".toMediaType()
-        private const val STREAM_BUFFER_SIZE = 64 * 1024
+        const val STREAM_BUFFER_SIZE = 1024 * 1024 // 1 MiB streaming chunks
 
         fun defaultClient(): OkHttpClient {
             return OkHttpClient.Builder()
@@ -94,7 +94,7 @@ class HttpWebVaultApi(
                 Result.success(WebVaultStatusResponse(trash = json.optBoolean("trash", false)))
             }
         } catch (e: Exception) {
-            Result.failure(e)
+            Result.failure(WebVaultSecretSanitizer.sanitizeThrowable(e, listOf(idToken), "Status request failed"))
         }
     }
 
@@ -116,7 +116,7 @@ class HttpWebVaultApi(
                 Result.success(body)
             }
         } catch (e: Exception) {
-            Result.failure(e)
+            Result.failure(WebVaultSecretSanitizer.sanitizeThrowable(e, listOf(idToken), "Meta request failed"))
         }
     }
 
@@ -140,7 +140,7 @@ class HttpWebVaultApi(
                 Result.success(WebVaultIndexFetchResult.Success(bytes = bytes, version = version))
             }
         } catch (e: Exception) {
-            Result.failure(e)
+            Result.failure(WebVaultSecretSanitizer.sanitizeThrowable(e, listOf(idToken), "Index fetch failed"))
         }
     }
 
@@ -169,7 +169,7 @@ class HttpWebVaultApi(
                 Result.success(PutIndexResult.Success(newVersion = nextVersion))
             }
         } catch (e: Exception) {
-            Result.failure(e)
+            Result.failure(WebVaultSecretSanitizer.sanitizeThrowable(e, listOf(idToken), "Index update failed"))
         }
     }
 
@@ -200,7 +200,7 @@ class HttpWebVaultApi(
                 Result.success(UploadUrlResponse(url = url, id = id))
             }
         } catch (e: Exception) {
-            Result.failure(e)
+            Result.failure(WebVaultSecretSanitizer.sanitizeThrowable(e, listOf(idToken), "Upload initialization failed"))
         }
     }
 
@@ -257,7 +257,7 @@ class HttpWebVaultApi(
                 Result.success(parsedId)
             }
         } catch (e: Exception) {
-            Result.failure(e)
+            Result.failure(WebVaultSecretSanitizer.sanitizeThrowable(e, listOf(idToken), "Encrypted upload failed"))
         }
     }
 
@@ -300,7 +300,7 @@ class HttpWebVaultApi(
                 Result.success(RemoteTrashActionResult.Success)
             }
         } catch (e: Exception) {
-            Result.failure(e)
+            Result.failure(WebVaultSecretSanitizer.sanitizeThrowable(e, listOf(idToken), "Remote trash action failed"))
         }
     }
 }

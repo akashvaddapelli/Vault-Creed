@@ -188,6 +188,9 @@ abstract class VaultDatabase : RoomDatabase() {
                 override fun observePendingCount(): Flow<Int> =
                     databaseEpoch.flatMapLatest { getInstance(appContext).webVaultSyncJobDao().observePendingCount() }
 
+                override fun observePendingUploadCount(): Flow<Int> =
+                    databaseEpoch.flatMapLatest { getInstance(appContext).webVaultSyncJobDao().observePendingUploadCount() }
+
                 override fun observeWaitingServerUpdateCount(): Flow<Int> =
                     databaseEpoch.flatMapLatest { getInstance(appContext).webVaultSyncJobDao().observeWaitingServerUpdateCount() }
 

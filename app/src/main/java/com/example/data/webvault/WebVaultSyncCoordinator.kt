@@ -24,7 +24,9 @@ import com.example.data.storage.impl.TrashSyncListener
 import com.example.data.vault.video.ChunkedVideoCrypto
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -80,9 +82,11 @@ enum class SyncJobStatus {
 data class WebVaultSyncUiState(
     val hasApiKey: Boolean = false,
     val isConnected: Boolean = false,
+    val connectedEmail: String? = null,
     val isSyncing: Boolean = false,
     val lastSyncEpochMs: Long? = null,
     val pendingCount: Int = 0,
+    val pendingUploadCount: Int = 0,
     val waitingServerUpdateCount: Int = 0,
     val lastError: String? = null
 )
@@ -213,10 +217,14 @@ class WebVaultSyncCoordinator(
     private val apiKeyProvider: () -> String = { BuildConfig.WEB_FIREBASE_API_KEY },
     private val clock: () -> Long = { System.currentTimeMillis() },
     private val isOnline: () -> Boolean = { defaultIsOnline(context) },
-    private val stagingDir: File = File(context.noBackupFilesDir, "webvault_staging")
+    private val stagingDir: File = File(context.noBackupFilesDir, "webvault_staging"),
+    private val backoffBaseMs: Long = DEFAULT_BACKOFF_BASE_MS,
+    private val backoffMaxMs: Long = DEFAULT_BACKOFF_MAX_MS
 ) {
     companion object {
         const val WAITING_SERVER_UPDATE_MESSAGE = "waiting for website update"
+        const val DEFAULT_BACKOFF_BASE_MS = 5_000L
+        const val DEFAULT_BACKOFF_MAX_MS = 300_000L
         private const val MAX_INDEX_CONFLICT_RETRIES = 3
 
         @Volatile
@@ -226,6 +234,7 @@ class WebVaultSyncCoordinator(
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: WebVaultSyncCoordinator(context.applicationContext).also { created ->
                     created.registerNetworkObserver()
+                    created.triggerStartupSyncIfReady()
                     INSTANCE = created
                 }
             }
@@ -252,6 +261,8 @@ class WebVaultSyncCoordinator(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val syncMutex = Mutex()
     private val tokenMutex = Mutex()
+    @Volatile
+    private var retryJob: Job? = null
 
     @Volatile
     private var cachedIdToken: String? = null
@@ -260,6 +271,7 @@ class WebVaultSyncCoordinator(
     private var idTokenExpiresAtMs: Long = 0L
 
     private val _isConnectedFlow = MutableStateFlow(store.isConnected())
+    private val _connectedEmailFlow = MutableStateFlow(store.getConnectedEmail())
     private val _isSyncingFlow = MutableStateFlow(false)
     private val _lastSyncFlow = MutableStateFlow(store.getLastSyncEpochMs())
     private val _lastErrorFlow = MutableStateFlow(store.getLastError())
@@ -267,9 +279,11 @@ class WebVaultSyncCoordinator(
         WebVaultSyncUiState(
             hasApiKey = apiKeyProvider().isNotBlank(),
             isConnected = _isConnectedFlow.value,
+            connectedEmail = _connectedEmailFlow.value,
             isSyncing = false,
             lastSyncEpochMs = _lastSyncFlow.value,
             pendingCount = 0,
+            pendingUploadCount = 0,
             waitingServerUpdateCount = 0,
             lastError = _lastErrorFlow.value
         )
@@ -279,25 +293,33 @@ class WebVaultSyncCoordinator(
     init {
         scope.launch {
             combine(
-                _isConnectedFlow,
-                _isSyncingFlow,
-                _lastSyncFlow,
-                _lastErrorFlow,
-                syncJobDao.observePendingCount(),
-                syncJobDao.observeWaitingServerUpdateCount()
+                listOf(
+                    _isConnectedFlow,
+                    _connectedEmailFlow,
+                    _isSyncingFlow,
+                    _lastSyncFlow,
+                    _lastErrorFlow,
+                    syncJobDao.observePendingCount(),
+                    syncJobDao.observePendingUploadCount(),
+                    syncJobDao.observeWaitingServerUpdateCount()
+                )
             ) { values ->
                 val connected = values[0] as Boolean
-                val syncing = values[1] as Boolean
-                val lastSync = values[2] as Long?
-                val lastErr = values[3] as String?
-                val pending = values[4] as Int
-                val waiting = values[5] as Int
+                val email = values[1] as String?
+                val syncing = values[2] as Boolean
+                val lastSync = values[3] as Long?
+                val lastErr = values[4] as String?
+                val pending = values[5] as Int
+                val pendingUploads = values[6] as Int
+                val waiting = values[7] as Int
                 WebVaultSyncUiState(
                     hasApiKey = apiKeyProvider().isNotBlank(),
                     isConnected = connected,
+                    connectedEmail = email,
                     isSyncing = syncing,
                     lastSyncEpochMs = lastSync,
                     pendingCount = pending,
+                    pendingUploadCount = pendingUploads,
                     waitingServerUpdateCount = waiting,
                     lastError = lastErr
                 )
@@ -307,15 +329,20 @@ class WebVaultSyncCoordinator(
         }
     }
 
+    fun computeBackoffMs(attempts: Int): Long {
+        if (attempts <= 0 || backoffBaseMs <= 0L) return 0L
+        val shift = (attempts - 1).coerceAtMost(10)
+        val raw = backoffBaseMs * (1L shl shift)
+        return raw.coerceAtMost(backoffMaxMs.coerceAtLeast(backoffBaseMs))
+    }
+
     fun registerNetworkObserver() {
         try {
             val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                 cm.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
                     override fun onAvailable(network: Network) {
-                        if (store.isConnected()) {
-                            triggerSyncAsync()
-                        }
+                        onNetworkAvailable()
                     }
                 })
             }
@@ -323,12 +350,31 @@ class WebVaultSyncCoordinator(
         }
     }
 
+    internal fun onNetworkAvailable() {
+        if (store.isConnected()) {
+            triggerSyncAsync(forceImmediate = true)
+        }
+    }
+
+    fun triggerStartupSyncIfReady() {
+        if (store.isConnected() && isOnline()) {
+            triggerSyncAsync(forceImmediate = false)
+        }
+    }
+
     fun refreshUiFlags() {
+        val connected = store.isConnected()
+        val email = if (connected) store.getConnectedEmail() else null
+        _isConnectedFlow.value = connected
+        _connectedEmailFlow.value = email
+        _lastSyncFlow.value = store.getLastSyncEpochMs()
+        _lastErrorFlow.value = store.getLastError()
         _uiState.value = _uiState.value.copy(
             hasApiKey = apiKeyProvider().isNotBlank(),
-            isConnected = store.isConnected(),
-            lastSyncEpochMs = store.getLastSyncEpochMs(),
-            lastError = store.getLastError()
+            isConnected = connected,
+            connectedEmail = email,
+            lastSyncEpochMs = _lastSyncFlow.value,
+            lastError = _lastErrorFlow.value
         )
     }
 
@@ -338,23 +384,49 @@ class WebVaultSyncCoordinator(
         passphraseChars: CharArray
     ): Result<Unit> {
         var masterKey: ByteArray? = null
+        val trimmedEmail = email.trim()
+        val apiKey = apiKeyProvider().trim()
+        val runtimeSecrets = mutableListOf<String>()
+        if (apiKey.isNotBlank()) runtimeSecrets.add(apiKey)
+        val runtimeSecretChars = listOf(passwordChars, passphraseChars)
+
         return try {
-            val apiKey = apiKeyProvider().trim()
             if (apiKey.isBlank()) {
                 return Result.failure(IllegalStateException("Add WEB_FIREBASE_API_KEY in AI Studio Secrets"))
             }
-            if (email.isBlank() || passwordChars.isEmpty() || passphraseChars.isEmpty()) {
+            if (trimmedEmail.isBlank() || passwordChars.isEmpty() || passphraseChars.isEmpty()) {
                 return Result.failure(IllegalArgumentException("Email, password, and vault passphrase are required"))
             }
 
-            val authResult = authClient.signInWithPassword(apiKey, email, passwordChars)
-                .getOrElse { return Result.failure(it) }
+            val authResult = authClient.signInWithPassword(apiKey, trimmedEmail, passwordChars)
+                .getOrElse { err ->
+                    val clean = WebVaultSecretSanitizer.sanitizeThrowable(
+                        err,
+                        runtimeSecrets,
+                        "Sign-in failed",
+                        runtimeSecretChars
+                    )
+                    recordGlobalError(clean.message ?: "Sign-in failed", runtimeSecrets, runtimeSecretChars)
+                    return Result.failure(clean)
+                }
+            runtimeSecrets.add(authResult.idToken)
+            runtimeSecrets.add(authResult.refreshToken)
 
             val metaJson = api.getMeta(authResult.idToken)
-                .getOrElse { return Result.failure(it) }
+                .getOrElse { err ->
+                    val clean = WebVaultSecretSanitizer.sanitizeThrowable(
+                        err,
+                        runtimeSecrets,
+                        "Failed fetching vault metadata",
+                        runtimeSecretChars
+                    )
+                    recordGlobalError(clean.message ?: "Failed fetching vault metadata", runtimeSecrets, runtimeSecretChars)
+                    return Result.failure(clean)
+                }
 
             masterKey = WebVaultFormat.unwrapMasterKeyWithPassphrase(metaJson, passphraseChars)
-            store.saveCredentials(authResult.refreshToken, masterKey)
+            runtimeSecrets.add(WebVaultBase64.encode(masterKey))
+            store.saveCredentials(authResult.refreshToken, masterKey, trimmedEmail)
 
             tokenMutex.withLock {
                 cachedIdToken = authResult.idToken
@@ -362,38 +434,55 @@ class WebVaultSyncCoordinator(
             }
             store.setLastError(null)
             _isConnectedFlow.value = true
+            _connectedEmailFlow.value = trimmedEmail
             _lastErrorFlow.value = null
             enqueueMissingActiveUploads()
-            triggerSyncAsync()
+            triggerSyncAsync(forceImmediate = true)
             Result.success(Unit)
         } catch (e: Exception) {
-            store.setLastError(e.message)
-            _lastErrorFlow.value = e.message
-            Result.failure(e)
+            val sanitized = WebVaultSecretSanitizer.sanitizeThrowable(
+                e,
+                runtimeSecrets,
+                "Website Drive sync connection failed",
+                runtimeSecretChars
+            )
+            recordGlobalError(
+                sanitized.message ?: "Website Drive sync connection failed",
+                runtimeSecrets,
+                runtimeSecretChars
+            )
+            Result.failure(sanitized)
         } finally {
             passwordChars.fill('\u0000')
             passphraseChars.fill('\u0000')
             masterKey?.fill(0)
+            runtimeSecrets.clear()
         }
     }
 
     suspend fun disconnect() {
+        retryJob?.cancel()
+        retryJob = null
         syncMutex.withLock {
+            retryJob?.cancel()
+            retryJob = null
             tokenMutex.withLock {
                 cachedIdToken = null
                 idTokenExpiresAtMs = 0L
             }
             store.clearAllAndDeleteKey()
             syncJobDao.clearAllJobs()
+            cleanupStagingFiles()
             _isConnectedFlow.value = false
+            _connectedEmailFlow.value = null
             _lastSyncFlow.value = null
             _lastErrorFlow.value = null
         }
     }
 
-    fun triggerSyncAsync() {
+    fun triggerSyncAsync(forceImmediate: Boolean = false) {
         scope.launch {
-            runPendingSync()
+            runPendingSync(forceImmediate = forceImmediate)
         }
     }
 
@@ -520,63 +609,117 @@ class WebVaultSyncCoordinator(
         }
     }
 
-    suspend fun runPendingSync(): Result<Unit> {
+    suspend fun runPendingSync(forceImmediate: Boolean = false): Result<Unit> {
         if (!store.isConnected()) return Result.success(Unit)
         if (apiKeyProvider().isBlank()) return Result.success(Unit)
         if (!isOnline()) return Result.success(Unit)
 
         return syncMutex.withLock {
+            retryJob?.cancel()
+            retryJob = null
             _isSyncingFlow.value = true
+            cleanupStagingFiles()
             var masterKey: ByteArray? = null
+            val runtimeSecrets = mutableListOf<String>()
+            apiKeyProvider().trim().takeIf { it.isNotBlank() }?.let { runtimeSecrets.add(it) }
+            store.getRefreshToken()?.let { runtimeSecrets.add(it) }
+
             try {
                 masterKey = store.getMasterKey()
                     ?: return@withLock Result.failure(IllegalStateException("Missing encrypted master key"))
+                runtimeSecrets.add(WebVaultBase64.encode(masterKey))
 
                 val idToken = getValidIdToken().getOrElse { err ->
-                    recordGlobalError(err.message ?: "Auth refresh failed")
-                    return@withLock Result.failure(err)
+                    val clean = WebVaultSecretSanitizer.sanitizeThrowable(err, runtimeSecrets, "Auth refresh failed")
+                    recordGlobalError(clean.message ?: "Auth refresh failed", runtimeSecrets)
+                    return@withLock Result.failure(clean)
                 }
+                runtimeSecrets.add(idToken)
 
                 // 1. Enforce 30-day automatic expiry locally & remotely
                 enforceExpiredRetention(idToken, masterKey)
 
-                // 2. Process all queued sync jobs in creation order
+                // 2. Process queued sync jobs respecting backoff windows unless forced manually or on network return
                 val jobs = syncJobDao.getActiveJobsSync()
+                val passNow = clock()
                 var hadFailure: Throwable? = null
                 var hadWaitingUpdate = false
+                var skippedForBackoff = 0
+                var shortestRetryDelayMs = Long.MAX_VALUE
 
                 for (job in jobs) {
-                    val outcome = executeJob(job, idToken, masterKey)
+                    if (!forceImmediate && job.status == SyncJobStatus.FAILED.name && job.attempts > 0) {
+                        val backoffMs = computeBackoffMs(job.attempts)
+                        val readyAt = job.updatedAt + backoffMs
+                        if (passNow < readyAt) {
+                            skippedForBackoff++
+                            val remaining = (readyAt - passNow).coerceAtLeast(1L)
+                            shortestRetryDelayMs = minOf(shortestRetryDelayMs, remaining)
+                            continue
+                        }
+                    }
+
+                    val outcome = executeJob(job, idToken, masterKey, runtimeSecrets)
                     if (outcome.waitingServerUpdate) {
                         hadWaitingUpdate = true
                     }
                     if (outcome.error != null) {
                         hadFailure = outcome.error
+                        val nextBackoff = computeBackoffMs(job.attempts + 1)
+                        if (nextBackoff > 0L) {
+                            shortestRetryDelayMs = minOf(shortestRetryDelayMs, nextBackoff)
+                        }
                     }
                 }
 
                 syncJobDao.deleteCompletedJobs()
 
-                val now = clock()
-                if (hadFailure == null) {
-                    store.setLastSyncEpochMs(now)
-                    _lastSyncFlow.value = now
+                val finishNow = clock()
+                if (hadFailure == null && skippedForBackoff == 0) {
+                    store.setLastSyncEpochMs(finishNow)
+                    _lastSyncFlow.value = finishNow
                     val msg = if (hadWaitingUpdate) WAITING_SERVER_UPDATE_MESSAGE else null
-                    store.setLastError(msg)
-                    _lastErrorFlow.value = msg
+                    recordGlobalError(msg, runtimeSecrets)
+                    Result.success(Unit)
+                } else if (hadFailure == null) {
+                    scheduleRetryLocked(shortestRetryDelayMs)
                     Result.success(Unit)
                 } else {
+                    scheduleRetryLocked(shortestRetryDelayMs)
                     val msg = if (hadWaitingUpdate) WAITING_SERVER_UPDATE_MESSAGE else hadFailure.message
-                    store.setLastError(msg)
-                    _lastErrorFlow.value = msg
+                    recordGlobalError(msg, runtimeSecrets)
                     Result.failure(hadFailure)
                 }
             } catch (e: Exception) {
-                recordGlobalError(e.message ?: "Sync failed")
-                Result.failure(e)
+                val sanitized = WebVaultSecretSanitizer.sanitizeThrowable(e, runtimeSecrets, "Sync failed")
+                recordGlobalError(sanitized.message ?: "Sync failed", runtimeSecrets)
+                Result.failure(sanitized)
             } finally {
                 masterKey?.fill(0)
+                runtimeSecrets.clear()
                 _isSyncingFlow.value = false
+            }
+        }
+    }
+
+    private fun scheduleRetryLocked(delayMs: Long) {
+        if (delayMs == Long.MAX_VALUE || delayMs <= 0L || !store.isConnected()) return
+        retryJob?.cancel()
+        retryJob = scope.launch {
+            delay(delayMs)
+            if (store.isConnected() && isOnline()) {
+                runPendingSync(forceImmediate = false)
+            }
+        }
+    }
+
+    private fun cleanupStagingFiles() {
+        runCatching {
+            if (!stagingDir.exists()) return
+            stagingDir.listFiles()?.forEach { file ->
+                if (file.isFile && file.name.endsWith(".ahf1")) {
+                    file.delete()
+                }
             }
         }
     }
@@ -589,10 +732,11 @@ class WebVaultSyncCoordinator(
     private suspend fun executeJob(
         initialJob: WebVaultSyncJobEntity,
         idToken: String,
-        masterKey: ByteArray
+        masterKey: ByteArray,
+        runtimeSecrets: MutableList<String>
     ): JobOutcome {
         val now = clock()
-        var job = initialJob.copy(
+        val job = initialJob.copy(
             status = SyncJobStatus.IN_PROGRESS.name,
             attempts = initialJob.attempts + 1,
             updatedAt = now
@@ -601,27 +745,29 @@ class WebVaultSyncCoordinator(
 
         return try {
             when (SyncOperation.valueOf(job.operation)) {
-                SyncOperation.UPLOAD -> executeUpload(job, idToken, masterKey)
+                SyncOperation.UPLOAD -> executeUpload(job, idToken, masterKey, runtimeSecrets)
                 SyncOperation.DELETE -> executeDelete(job, idToken, masterKey)
                 SyncOperation.RESTORE -> executeRestore(job, idToken, masterKey)
                 SyncOperation.PURGE -> executePurge(job, idToken, masterKey)
             }
         } catch (e: Exception) {
+            val sanitized = WebVaultSecretSanitizer.sanitizeThrowable(e, runtimeSecrets, "Sync job failed")
             syncJobDao.upsertJob(
                 job.copy(
                     status = SyncJobStatus.FAILED.name,
-                    lastError = e.message,
+                    lastError = sanitized.message,
                     updatedAt = clock()
                 )
             )
-            JobOutcome(error = e)
+            JobOutcome(error = sanitized)
         }
     }
 
     private suspend fun executeUpload(
         job: WebVaultSyncJobEntity,
         idToken: String,
-        masterKey: ByteArray
+        masterKey: ByteArray,
+        runtimeSecrets: MutableList<String>
     ): JobOutcome {
         val metaImpl = metadataService as? MetadataServiceImpl
         val payload = metaImpl?.getPayload(job.itemId)?.getOrNull()
@@ -635,6 +781,7 @@ class WebVaultSyncCoordinator(
         if (!stagingDir.exists()) stagingDir.mkdirs()
         val stagedFile = File(stagingDir, "${item.id}_${UUID.randomUUID()}.ahf1")
         val fileKey = WebVaultFormat.generateRandomKey()
+        runtimeSecrets.add(WebVaultBase64.encode(fileKey))
 
         return try {
             val stats: EncryptedFileStats = openPlaintextInputStream(item.id).getOrElse { err ->
@@ -1055,8 +1202,21 @@ class WebVaultSyncCoordinator(
         }
     }
 
-    private fun recordGlobalError(message: String) {
-        store.setLastError(message)
-        _lastErrorFlow.value = message
+    private fun recordGlobalError(
+        message: String?,
+        extraSecrets: Iterable<String> = emptyList(),
+        extraSecretChars: Iterable<CharArray> = emptyList()
+    ) {
+        val clean = if (message.isNullOrBlank()) {
+            null
+        } else {
+            WebVaultSecretSanitizer.sanitizeMessage(
+                rawMessage = message,
+                extraSecrets = extraSecrets,
+                extraSecretChars = extraSecretChars
+            )
+        }
+        store.setLastError(clean)
+        _lastErrorFlow.value = clean
     }
 }

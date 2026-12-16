@@ -86,6 +86,9 @@ interface WebVaultSyncJobDao {
     @Query("SELECT COUNT(*) FROM webvault_sync_jobs WHERE status IN ('PENDING', 'IN_PROGRESS', 'FAILED', 'WAITING_SERVER_UPDATE')")
     fun observePendingCount(): Flow<Int>
 
+    @Query("SELECT COUNT(*) FROM webvault_sync_jobs WHERE operation = 'UPLOAD' AND status IN ('PENDING', 'IN_PROGRESS', 'FAILED', 'WAITING_SERVER_UPDATE')")
+    fun observePendingUploadCount(): Flow<Int>
+
     @Query("SELECT COUNT(*) FROM webvault_sync_jobs WHERE status = 'WAITING_SERVER_UPDATE'")
     fun observeWaitingServerUpdateCount(): Flow<Int>
 

@@ -128,6 +128,7 @@ class WebVaultSyncStore(
         const val KEY_ALIAS = AndroidKeystoreWebVaultKeyProvider.WEBVAULT_SYNC_KEY_ALIAS
         private const val KEY_ENC_REFRESH_TOKEN = "enc_refresh_token"
         private const val KEY_ENC_MASTER_KEY = "enc_master_key"
+        private const val KEY_ENC_EMAIL = "enc_connected_email"
         private const val KEY_LAST_SYNC_MS = "last_sync_ms"
         private const val KEY_LAST_ERROR = "last_error"
 
@@ -138,26 +139,47 @@ class WebVaultSyncStore(
     }
 
     @Synchronized
-    fun saveCredentials(refreshToken: String, masterKey: ByteArray) {
+    fun saveCredentials(refreshToken: String, masterKey: ByteArray, email: String? = null) {
         require(refreshToken.isNotBlank()) { "Refresh token must not be blank" }
         require(masterKey.size == WebVaultFormat.KEY_SIZE_BYTES) {
             "Master key must be ${WebVaultFormat.KEY_SIZE_BYTES} bytes"
         }
         val secretKey = keyProvider.getOrCreateKey()
         val refreshBytes = refreshToken.toByteArray(Charsets.UTF_8)
+        val trimmedEmail = email?.trim()?.takeIf { it.isNotBlank() }
+        val emailBytes = trimmedEmail?.toByteArray(Charsets.UTF_8)
         val encRefresh: String
         val encMaster: String
+        val encEmail: String?
         try {
             encRefresh = encryptBytes(secretKey, refreshBytes)
             encMaster = encryptBytes(secretKey, masterKey)
+            encEmail = emailBytes?.let { encryptBytes(secretKey, it) }
         } finally {
             refreshBytes.fill(0)
+            emailBytes?.fill(0)
         }
-        prefs.edit()
-            .putString(KEY_ENC_REFRESH_TOKEN, encRefresh)
-            .putString(KEY_ENC_MASTER_KEY, encMaster)
-            .remove(KEY_LAST_ERROR)
-            .apply()
+        prefs.edit().apply {
+            putString(KEY_ENC_REFRESH_TOKEN, encRefresh)
+            putString(KEY_ENC_MASTER_KEY, encMaster)
+            if (encEmail != null) {
+                putString(KEY_ENC_EMAIL, encEmail)
+            } else {
+                remove(KEY_ENC_EMAIL)
+            }
+            remove(KEY_LAST_ERROR)
+        }.apply()
+    }
+
+    @Synchronized
+    fun getConnectedEmail(): String? {
+        val enc = prefs.getString(KEY_ENC_EMAIL, null) ?: return null
+        val bytes = decryptBytes(enc) ?: return null
+        return try {
+            String(bytes, Charsets.UTF_8).takeIf { it.isNotBlank() }
+        } finally {
+            bytes.fill(0)
+        }
     }
 
     @Synchronized
@@ -224,8 +246,9 @@ class WebVaultSyncStore(
 
     @Synchronized
     fun setLastError(error: String?) {
+        val sanitized = WebVaultSecretSanitizer.sanitizeNullable(error)
         prefs.edit().apply {
-            if (error.isNullOrBlank()) remove(KEY_LAST_ERROR) else putString(KEY_LAST_ERROR, error)
+            if (sanitized.isNullOrBlank()) remove(KEY_LAST_ERROR) else putString(KEY_LAST_ERROR, sanitized)
         }.apply()
     }
 

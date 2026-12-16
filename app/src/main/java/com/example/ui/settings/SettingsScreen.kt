@@ -25,6 +25,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.webvault.WebVaultSecretSanitizer
 import com.example.data.webvault.WebVaultSyncCoordinator
 import com.example.domain.PinValidator
 import java.io.File
@@ -309,6 +310,26 @@ fun SettingsScreen(
                         )
                     }
 
+                    if (webVaultSyncState.isConnected) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Website email",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = webVaultSyncState.connectedEmail?.takeIf { it.isNotBlank() } ?: "Connected account",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier.testTag("webvault_account_email_text")
+                            )
+                        }
+                    }
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -322,7 +343,8 @@ fun SettingsScreen(
                         Text(
                             text = lastSyncFormatted,
                             style = MaterialTheme.typography.bodySmall,
-                            fontWeight = FontWeight.Medium
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.testTag("webvault_last_sync_text")
                         )
                     }
 
@@ -332,23 +354,44 @@ fun SettingsScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "Waiting to sync",
+                            text = "Pending uploads",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text(
-                            text = "${webVaultSyncState.pendingCount}",
+                            text = "${webVaultSyncState.pendingUploadCount}",
                             style = MaterialTheme.typography.bodySmall,
                             fontWeight = FontWeight.Bold,
-                            modifier = Modifier.testTag("webvault_pending_count_text")
+                            modifier = Modifier.testTag("webvault_pending_uploads_text")
                         )
+                    }
+
+                    val otherPending = (webVaultSyncState.pendingCount - webVaultSyncState.pendingUploadCount).coerceAtLeast(0)
+                    if (otherPending > 0) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Other pending actions",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = "$otherPending",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.testTag("webvault_pending_count_text")
+                            )
+                        }
                     }
 
                     val statusNotice = when {
                         webVaultSyncState.waitingServerUpdateCount > 0 ->
                             WebVaultSyncCoordinator.WAITING_SERVER_UPDATE_MESSAGE
                         !webVaultSyncState.lastError.isNullOrBlank() ->
-                            webVaultSyncState.lastError
+                            WebVaultSecretSanitizer.sanitizeMessage(webVaultSyncState.lastError)
                         else -> null
                     }
                     if (statusNotice != null) {
@@ -388,7 +431,7 @@ fun SettingsScreen(
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier.testTag("webvault_sync_now_btn")
                             ) {
-                                Text(if (webVaultSyncState.isSyncing) "Syncing..." else "Sync Now")
+                                Text(if (webVaultSyncState.isSyncing) "Syncing..." else "Sync now")
                             }
                         }
                     }
@@ -885,7 +928,10 @@ fun SettingsScreen(
                                 Toast.makeText(context, "Website Drive sync connected", Toast.LENGTH_SHORT).show()
                                 closeAndClearConnectDialog()
                             } else {
-                                connectError = res.exceptionOrNull()?.message ?: "Connection failed"
+                                connectError = WebVaultSecretSanitizer.sanitizeMessage(
+                                    res.exceptionOrNull()?.message,
+                                    fallback = "Connection failed"
+                                )
                             }
                         }
                     }
