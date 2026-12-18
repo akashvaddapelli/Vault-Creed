@@ -2,6 +2,7 @@ package com.example.ui.vault.password
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -20,6 +21,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import com.example.ui.theme.SoftDivider
+import com.example.ui.theme.pressPop3D
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -111,10 +114,13 @@ fun PasswordVaultScreen(
                             placeholder = { Text("Search website, email, notes...") },
                             singleLine = true,
                             trailingIcon = {
-                                IconButton(onClick = {
-                                    viewModel.setSearchQuery("")
-                                    isSearchExpanded = false
-                                }) {
+                                IconButton(
+                                    onClick = {
+                                        viewModel.setSearchQuery("")
+                                        isSearchExpanded = false
+                                    },
+                                    modifier = Modifier.pressPop3D(shape = CircleShape)
+                                ) {
                                     Icon(imageVector = Icons.Default.Clear, contentDescription = "Close search")
                                 }
                             },
@@ -153,7 +159,9 @@ fun PasswordVaultScreen(
                                 onBackClicked()
                             }
                         },
-                        modifier = Modifier.testTag("password_vault_back_button")
+                        modifier = Modifier
+                            .pressPop3D(shape = CircleShape)
+                            .testTag("password_vault_back_button")
                     ) {
                         Icon(
                             imageVector = if (isSelectionMode) Icons.Default.Close else Icons.Default.ArrowBack,
@@ -169,7 +177,9 @@ fun PasswordVaultScreen(
                                 viewModel.logHealthCheckPerformed()
                                 showHealthDashboard = true
                             },
-                            modifier = Modifier.testTag("health_dashboard_button")
+                            modifier = Modifier
+                                .pressPop3D(shape = CircleShape)
+                                .testTag("health_dashboard_button")
                         ) {
                             Icon(
                                 imageVector = Icons.Outlined.HealthAndSafety,
@@ -180,7 +190,9 @@ fun PasswordVaultScreen(
 
                         IconButton(
                             onClick = { isSearchExpanded = true },
-                            modifier = Modifier.testTag("password_vault_search_button")
+                            modifier = Modifier
+                                .pressPop3D(shape = CircleShape)
+                                .testTag("password_vault_search_button")
                         ) {
                             Icon(imageVector = Icons.Default.Search, contentDescription = "Search")
                         }
@@ -188,7 +200,9 @@ fun PasswordVaultScreen(
                         Box {
                             IconButton(
                                 onClick = { isSortMenuExpanded = true },
-                                modifier = Modifier.testTag("password_vault_sort_button")
+                                modifier = Modifier
+                                    .pressPop3D(shape = CircleShape)
+                                    .testTag("password_vault_sort_button")
                             ) {
                                 Icon(imageVector = Icons.Default.Sort, contentDescription = "Sort")
                             }
@@ -229,7 +243,11 @@ fun PasswordVaultScreen(
                         editingItem = null
                         showEditorDialog = true
                     },
-                    modifier = Modifier.testTag("add_password_fab"),
+                    shape = CircleShape,
+                    elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 0.dp, pressedElevation = 0.dp),
+                    modifier = Modifier
+                        .pressPop3D(shape = CircleShape)
+                        .testTag("add_password_fab"),
                     containerColor = MaterialTheme.colorScheme.primary,
                     contentColor = MaterialTheme.colorScheme.onPrimary
                 ) {
@@ -240,8 +258,10 @@ fun PasswordVaultScreen(
         bottomBar = {
             if (isSelectionMode) {
                 Surface(
-                    tonalElevation = 8.dp,
-                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    tonalElevation = 0.dp,
+                    shadowElevation = 0.dp,
+                    border = BorderStroke(1.dp, SoftDivider),
+                    color = MaterialTheme.colorScheme.surface,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
@@ -254,7 +274,10 @@ fun PasswordVaultScreen(
                         if (tabMode == PasswordTabMode.ACTIVE_VAULT) {
                             OutlinedButton(
                                 onClick = { confirmDialogAction = "MOVE_TO_TRASH" },
-                                modifier = Modifier.testTag("bulk_trash_button")
+                                border = BorderStroke(1.dp, SoftDivider),
+                                modifier = Modifier
+                                    .pressPop3D(shape = RoundedCornerShape(14.dp))
+                                    .testTag("bulk_trash_button")
                             ) {
                                 Icon(imageVector = Icons.Outlined.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
@@ -274,7 +297,10 @@ fun PasswordVaultScreen(
                                         }
                                     }
                                 },
-                                modifier = Modifier.testTag("bulk_export_button")
+                                elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp, pressedElevation = 0.dp),
+                                modifier = Modifier
+                                    .pressPop3D(shape = RoundedCornerShape(14.dp))
+                                    .testTag("bulk_export_button")
                             ) {
                                 Icon(imageVector = Icons.Outlined.IosShare, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
@@ -283,7 +309,10 @@ fun PasswordVaultScreen(
                         } else {
                             Button(
                                 onClick = { confirmDialogAction = "RESTORE" },
-                                modifier = Modifier.testTag("bulk_restore_button")
+                                elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp, pressedElevation = 0.dp),
+                                modifier = Modifier
+                                    .pressPop3D(shape = RoundedCornerShape(14.dp))
+                                    .testTag("bulk_restore_button")
                             ) {
                                 Icon(imageVector = Icons.Outlined.Restore, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
@@ -292,8 +321,11 @@ fun PasswordVaultScreen(
 
                             Button(
                                 onClick = { confirmDialogAction = "PERMANENT_DELETE" },
+                                elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp, pressedElevation = 0.dp),
                                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                                modifier = Modifier.testTag("bulk_delete_button")
+                                modifier = Modifier
+                                    .pressPop3D(shape = RoundedCornerShape(14.dp))
+                                    .testTag("bulk_delete_button")
                             ) {
                                 Icon(imageVector = Icons.Default.DeleteForever, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
@@ -342,14 +374,18 @@ fun PasswordVaultScreen(
                     FilterChip(
                         selected = selectedCategory == null,
                         onClick = { viewModel.setCategoryFilter(null) },
-                        label = { Text("All Categories") }
+                        label = { Text("All Categories") },
+                        elevation = FilterChipDefaults.filterChipElevation(elevation = 0.dp, pressedElevation = 0.dp),
+                        modifier = Modifier.pressPop3D(shape = RoundedCornerShape(8.dp))
                     )
                 }
                 items(PasswordCategory.DEFAULTS) { cat ->
                     FilterChip(
                         selected = selectedCategory == cat,
                         onClick = { viewModel.setCategoryFilter(if (selectedCategory == cat) null else cat) },
-                        label = { Text(cat) }
+                        label = { Text(cat) },
+                        elevation = FilterChipDefaults.filterChipElevation(elevation = 0.dp, pressedElevation = 0.dp),
+                        modifier = Modifier.pressPop3D(shape = RoundedCornerShape(8.dp))
                     )
                 }
             }
@@ -373,7 +409,10 @@ fun PasswordVaultScreen(
                         selected = selectedFilter == filter,
                         onClick = { viewModel.setFilterOption(filter) },
                         label = { Text(filter.label) },
-                        modifier = Modifier.testTag("filter_chip_${filter.name}")
+                        elevation = FilterChipDefaults.filterChipElevation(elevation = 0.dp, pressedElevation = 0.dp),
+                        modifier = Modifier
+                            .pressPop3D(shape = RoundedCornerShape(8.dp))
+                            .testTag("filter_chip_${filter.name}")
                     )
                 }
             }
@@ -542,6 +581,8 @@ fun PasswordVaultScreen(
 
         AlertDialog(
             onDismissRequest = { confirmDialogAction = null },
+            containerColor = MaterialTheme.colorScheme.background,
+            tonalElevation = 0.dp,
             title = {
                 Text(
                     text = when (action) {
@@ -572,13 +613,18 @@ fun PasswordVaultScreen(
                         }
                         confirmDialogAction = null
                     },
+                    elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp, pressedElevation = 0.dp),
+                    modifier = Modifier.pressPop3D(shape = RoundedCornerShape(14.dp)),
                     colors = if (action == "PERMANENT_DELETE") ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error) else ButtonDefaults.buttonColors()
                 ) {
                     Text("Confirm")
                 }
             },
             dismissButton = {
-                TextButton(onClick = { confirmDialogAction = null }) {
+                TextButton(
+                    onClick = { confirmDialogAction = null },
+                    modifier = Modifier.pressPop3D(shape = RoundedCornerShape(14.dp))
+                ) {
                     Text("Cancel")
                 }
             }

@@ -1,8 +1,10 @@
 package com.example.ui.audit
 
 import androidx.compose.animation.*
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -25,6 +27,8 @@ import androidx.compose.ui.unit.sp
 import com.example.data.storage.model.AuditEventType
 import com.example.data.storage.model.AuditLog
 import com.example.data.storage.model.AuditLogSeverity
+import com.example.ui.theme.SoftDivider
+import com.example.ui.theme.pressPop3D
 import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -44,12 +48,18 @@ fun AuditCenterScreen(
             CenterAlignedTopAppBar(
                 title = { Text("Security Audit Center", fontWeight = FontWeight.Bold) },
                 navigationIcon = {
-                    IconButton(onClick = onBackClicked) {
+                    IconButton(
+                        onClick = onBackClicked,
+                        modifier = Modifier.pressPop3D(shape = CircleShape)
+                    ) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                     }
                 },
                 actions = {
-                    IconButton(onClick = { showFilters = !showFilters }) {
+                    IconButton(
+                        onClick = { showFilters = !showFilters },
+                        modifier = Modifier.pressPop3D(shape = CircleShape)
+                    ) {
                         Icon(
                             imageVector = if (showFilters) Icons.Default.FilterListOff else Icons.Default.FilterList,
                             contentDescription = "Filter logs",
@@ -57,7 +67,10 @@ fun AuditCenterScreen(
                         )
                     }
                     Box {
-                        IconButton(onClick = { showPurgeDropdown = true }) {
+                        IconButton(
+                            onClick = { showPurgeDropdown = true },
+                            modifier = Modifier.pressPop3D(shape = CircleShape)
+                        ) {
                             Icon(Icons.Default.DeleteSweep, contentDescription = "Purge logs")
                         }
                         DropdownMenu(expanded = showPurgeDropdown, onDismissRequest = { showPurgeDropdown = false }) {
@@ -114,7 +127,8 @@ fun AuditCenterScreen(
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 4.dp),
                     shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                    border = BorderStroke(1.dp, SoftDivider),
+                    color = MaterialTheme.colorScheme.surface
                 ) {
                     Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(
@@ -123,7 +137,10 @@ fun AuditCenterScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text("Filter Logs", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                            TextButton(onClick = { viewModel.clearFilters() }) {
+                            TextButton(
+                                onClick = { viewModel.clearFilters() },
+                                modifier = Modifier.pressPop3D(shape = RoundedCornerShape(14.dp))
+                            ) {
                                 Text("Reset")
                             }
                         }
@@ -133,13 +150,17 @@ fun AuditCenterScreen(
                             InputChip(
                                 selected = filters.severity == null,
                                 onClick = { viewModel.setSeverityFilter(null) },
-                                label = { Text("All") }
+                                label = { Text("All") },
+                                elevation = InputChipDefaults.inputChipElevation(elevation = 0.dp, pressedElevation = 0.dp),
+                                modifier = Modifier.pressPop3D(shape = RoundedCornerShape(8.dp))
                             )
                             AuditLogSeverity.values().forEach { severity ->
                                 InputChip(
                                     selected = filters.severity == severity,
                                     onClick = { viewModel.setSeverityFilter(severity) },
-                                    label = { Text(severity.name) }
+                                    label = { Text(severity.name) },
+                                    elevation = InputChipDefaults.inputChipElevation(elevation = 0.dp, pressedElevation = 0.dp),
+                                    modifier = Modifier.pressPop3D(shape = RoundedCornerShape(8.dp))
                                 )
                             }
                         }
@@ -153,7 +174,11 @@ fun AuditCenterScreen(
                         ) {
                             Text("Event Type:", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
                             Box {
-                                OutlinedButton(onClick = { showTypeDropdown = true }) {
+                                OutlinedButton(
+                                    onClick = { showTypeDropdown = true },
+                                    border = BorderStroke(1.dp, SoftDivider),
+                                    modifier = Modifier.pressPop3D(shape = RoundedCornerShape(14.dp))
+                                ) {
                                     Text(filters.eventType?.name?.lowercase()?.capitalize() ?: "All Events")
                                     Icon(Icons.Default.ArrowDropDown, contentDescription = null)
                                 }
@@ -216,14 +241,20 @@ fun AuditLogItemCard(log: AuditLog) {
         AuditLogSeverity.CRITICAL -> Color(0xFF8E24AA) to Icons.Default.GppBad
     }
 
+    val interactionSource = remember { MutableInteractionSource() }
+
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable { expanded = !expanded }
+            .pressPop3D(interactionSource = interactionSource, shape = RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(interactionSource = interactionSource, indication = null) { expanded = !expanded }
             .testTag("audit_log_card_${log.id}"),
         shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, SoftDivider),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp, pressedElevation = 0.dp),
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f)
+            containerColor = MaterialTheme.colorScheme.surface
         )
     ) {
         Column(modifier = Modifier.padding(12.dp)) {

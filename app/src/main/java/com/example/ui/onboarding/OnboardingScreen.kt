@@ -49,15 +49,16 @@ fun OnboardingScreen(
                             Icon(
                                 imageVector = Icons.Default.Shield,
                                 contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
+                                tint = com.example.ui.theme.GoldSecurity,
                                 modifier = Modifier.size(24.dp)
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = "Android Helper",
+                                text = "Vault Creed",
                                 style = MaterialTheme.typography.titleLarge.copy(
                                     fontWeight = FontWeight.Bold
-                                )
+                                ),
+                                color = com.example.ui.theme.MaroonBrand
                             )
                         }
                     },

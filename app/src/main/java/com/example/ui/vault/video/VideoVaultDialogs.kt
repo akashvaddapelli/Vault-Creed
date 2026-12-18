@@ -1,8 +1,10 @@
 package com.example.ui.vault.video
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -15,6 +17,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.model.VaultTag
+import com.example.ui.theme.SoftDivider
+import com.example.ui.theme.pressPop3D
 import java.util.Locale
 
 data class VideoVaultStatistics(
@@ -39,6 +43,8 @@ fun VideoStatisticsDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.background,
+        tonalElevation = 0.dp,
         icon = { Icon(imageVector = Icons.Default.Analytics, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
         title = { Text("Video Vault Statistics", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)) },
         text = {
@@ -86,7 +92,12 @@ fun VideoStatisticsDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss, modifier = Modifier.testTag("close_video_stats_dialog")) {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier
+                    .pressPop3D(shape = RoundedCornerShape(12.dp))
+                    .testTag("close_video_stats_dialog")
+            ) {
                 Text("Close")
             }
         }
@@ -123,6 +134,8 @@ fun VideoCollectionPickerDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.background,
+        tonalElevation = 0.dp,
         title = { Text("Assign Video Collection") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -138,12 +151,17 @@ fun VideoCollectionPickerDialog(
 
                 Divider()
 
-                LazyColumn(modifier = Modifier.heightIn(max = 200.dp)) {
+                LazyColumn(modifier = Modifier.heightIn(max = 200.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(availableCollections) { col ->
                         Surface(
                             onClick = { onCollectionSelected(col) },
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .pressPop3D(shape = RoundedCornerShape(8.dp)),
                             shape = RoundedCornerShape(8.dp),
+                            tonalElevation = 0.dp,
+                            shadowElevation = 0.dp,
+                            border = BorderStroke(1.dp, SoftDivider),
                             color = if (col.equals(currentCollection, ignoreCase = true)) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface
                         ) {
                             Row(
@@ -164,13 +182,17 @@ fun VideoCollectionPickerDialog(
                 onClick = {
                     if (customInput.isNotBlank()) onCollectionSelected(customInput.trim())
                 },
-                enabled = customInput.isNotBlank()
+                enabled = customInput.isNotBlank(),
+                modifier = Modifier.pressPop3D(shape = RoundedCornerShape(12.dp), enabled = customInput.isNotBlank())
             ) {
                 Text("Save")
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.pressPop3D(shape = RoundedCornerShape(12.dp))
+            ) { Text("Cancel") }
         }
     )
 }
@@ -186,6 +208,8 @@ fun VideoLabelManagementDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.background,
+        tonalElevation = 0.dp,
         title = { Text("Manage Video Labels") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -208,7 +232,8 @@ fun VideoLabelManagementDialog(
                                 labelInput = ""
                             }
                         },
-                        enabled = labelInput.isNotBlank()
+                        enabled = labelInput.isNotBlank(),
+                        modifier = Modifier.pressPop3D(shape = CircleShape, enabled = labelInput.isNotBlank())
                     ) {
                         Icon(imageVector = Icons.Default.Add, contentDescription = "Add Label")
                     }
@@ -224,7 +249,10 @@ fun VideoLabelManagementDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) { Text("Done") }
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.pressPop3D(shape = RoundedCornerShape(12.dp))
+            ) { Text("Done") }
         }
     )
 }
@@ -237,7 +265,16 @@ private fun FlowRowLayout(items: List<VaultTag>, onRemove: (VaultTag) -> Unit) {
                 selected = true,
                 onClick = { onRemove(tag) },
                 label = { Text(tag.name) },
-                trailingIcon = { Icon(imageVector = Icons.Default.Close, contentDescription = "Remove", modifier = Modifier.size(14.dp)) }
+                trailingIcon = { Icon(imageVector = Icons.Default.Close, contentDescription = "Remove", modifier = Modifier.size(14.dp)) },
+                elevation = InputChipDefaults.inputChipElevation(
+                    elevation = 0.dp,
+                    pressedElevation = 0.dp,
+                    focusedElevation = 0.dp,
+                    hoveredElevation = 0.dp,
+                    draggedElevation = 0.dp,
+                    disabledElevation = 0.dp
+                ),
+                modifier = Modifier.pressPop3D(shape = RoundedCornerShape(10.dp))
             )
         }
     }

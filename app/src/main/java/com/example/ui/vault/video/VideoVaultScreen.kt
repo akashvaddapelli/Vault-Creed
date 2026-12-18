@@ -15,6 +15,7 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -22,6 +23,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import com.example.ui.theme.pressPop3D
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -114,10 +116,13 @@ fun VideoVaultScreen(
                                 .fillMaxWidth()
                                 .testTag("video_search_input"),
                             trailingIcon = {
-                                IconButton(onClick = {
-                                    viewModel.setSearchQuery("")
-                                    isSearchActive = false
-                                }) {
+                                IconButton(
+                                    onClick = {
+                                        viewModel.setSearchQuery("")
+                                        isSearchActive = false
+                                    },
+                                    modifier = Modifier.pressPop3D(shape = CircleShape)
+                                ) {
                                     Icon(imageVector = Icons.Default.Close, contentDescription = "Close Search")
                                 }
                             }
@@ -141,7 +146,9 @@ fun VideoVaultScreen(
                 navigationIcon = {
                     IconButton(
                         onClick = onBackClicked,
-                        modifier = Modifier.testTag("video_vault_back_button")
+                        modifier = Modifier
+                            .pressPop3D(shape = CircleShape)
+                            .testTag("video_vault_back_button")
                     ) {
                         Icon(imageVector = Icons.Default.ArrowBack, contentDescription = "Back to Vault Home")
                     }
@@ -150,7 +157,9 @@ fun VideoVaultScreen(
                     if (!isSearchActive) {
                         IconButton(
                             onClick = { isSearchActive = true },
-                            modifier = Modifier.testTag("video_search_button")
+                            modifier = Modifier
+                                .pressPop3D(shape = CircleShape)
+                                .testTag("video_search_button")
                         ) {
                             Icon(imageVector = Icons.Default.Search, contentDescription = "Search Videos")
                         }
@@ -158,14 +167,18 @@ fun VideoVaultScreen(
 
                     IconButton(
                         onClick = { viewModel.showStatisticsDialog() },
-                        modifier = Modifier.testTag("video_stats_button")
+                        modifier = Modifier
+                            .pressPop3D(shape = CircleShape)
+                            .testTag("video_stats_button")
                     ) {
                         Icon(imageVector = Icons.Default.Analytics, contentDescription = "Vault Statistics")
                     }
 
                     IconButton(
                         onClick = { viewModel.toggleGridView(!isGridView) },
-                        modifier = Modifier.testTag("video_layout_toggle")
+                        modifier = Modifier
+                            .pressPop3D(shape = CircleShape)
+                            .testTag("video_layout_toggle")
                     ) {
                         Icon(
                             imageVector = if (isGridView) Icons.Default.ViewList else Icons.Default.GridView,
@@ -176,7 +189,9 @@ fun VideoVaultScreen(
                     Box {
                         IconButton(
                             onClick = { isSortMenuExpanded = true },
-                            modifier = Modifier.testTag("video_sort_button")
+                            modifier = Modifier
+                                .pressPop3D(shape = CircleShape)
+                                .testTag("video_sort_button")
                         ) {
                             Icon(imageVector = Icons.Default.Sort, contentDescription = "Sort Options")
                         }
@@ -207,7 +222,10 @@ fun VideoVaultScreen(
             if (tabMode == VideoTabMode.ACTIVE_VAULT) {
                 ExtendedFloatingActionButton(
                     onClick = { safVideoPicker.launch(arrayOf("video/*")) },
-                    modifier = Modifier.testTag("video_import_fab"),
+                    elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 0.dp, pressedElevation = 0.dp),
+                    modifier = Modifier
+                        .pressPop3D(shape = RoundedCornerShape(16.dp))
+                        .testTag("video_import_fab"),
                     containerColor = MaterialTheme.colorScheme.primary,
                     contentColor = MaterialTheme.colorScheme.onPrimary,
                     icon = { Icon(imageVector = Icons.Default.VideoCall, contentDescription = null) },
@@ -268,31 +286,41 @@ fun VideoVaultScreen(
                             if (tabMode == VideoTabMode.ACTIVE_VAULT) {
                                 IconButton(
                                     onClick = { viewModel.bulkPinSelected(true) },
-                                    modifier = Modifier.testTag("video_bulk_pin_button")
+                                    modifier = Modifier
+                                        .pressPop3D(shape = CircleShape)
+                                        .testTag("video_bulk_pin_button")
                                 ) {
                                     Icon(imageVector = Icons.Default.PushPin, contentDescription = "Bulk Pin")
                                 }
                                 IconButton(
                                     onClick = { viewModel.bulkFavoriteSelected(true) },
-                                    modifier = Modifier.testTag("video_bulk_favorite_button")
+                                    modifier = Modifier
+                                        .pressPop3D(shape = CircleShape)
+                                        .testTag("video_bulk_favorite_button")
                                 ) {
                                     Icon(imageVector = Icons.Default.Favorite, contentDescription = "Bulk Favorite", tint = MaterialTheme.colorScheme.error)
                                 }
                                 IconButton(
                                     onClick = { isBulkCollectionDialogVisible = true },
-                                    modifier = Modifier.testTag("video_bulk_collection_button")
+                                    modifier = Modifier
+                                        .pressPop3D(shape = CircleShape)
+                                        .testTag("video_bulk_collection_button")
                                 ) {
                                     Icon(imageVector = Icons.Default.FolderSpecial, contentDescription = "Bulk Collection")
                                 }
                                 IconButton(
                                     onClick = { isBulkLabelDialogVisible = true },
-                                    modifier = Modifier.testTag("video_bulk_label_button")
+                                    modifier = Modifier
+                                        .pressPop3D(shape = CircleShape)
+                                        .testTag("video_bulk_label_button")
                                 ) {
                                     Icon(imageVector = Icons.Default.Label, contentDescription = "Bulk Label")
                                 }
                                 IconButton(
                                     onClick = { viewModel.requestConfirmation(VideoConfirmationType.MOVE_TO_TRASH) },
-                                    modifier = Modifier.testTag("video_bulk_trash_button")
+                                    modifier = Modifier
+                                        .pressPop3D(shape = CircleShape)
+                                        .testTag("video_bulk_trash_button")
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.Delete,
@@ -303,7 +331,9 @@ fun VideoVaultScreen(
                             } else {
                                 IconButton(
                                     onClick = { viewModel.requestConfirmation(VideoConfirmationType.RESTORE) },
-                                    modifier = Modifier.testTag("video_bulk_restore_button")
+                                    modifier = Modifier
+                                        .pressPop3D(shape = CircleShape)
+                                        .testTag("video_bulk_restore_button")
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.Restore,
@@ -313,7 +343,9 @@ fun VideoVaultScreen(
                                 }
                                 IconButton(
                                     onClick = { viewModel.requestConfirmation(VideoConfirmationType.PERMANENT_DELETE) },
-                                    modifier = Modifier.testTag("video_bulk_purge_button")
+                                    modifier = Modifier
+                                        .pressPop3D(shape = CircleShape)
+                                        .testTag("video_bulk_purge_button")
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.DeleteForever,
@@ -322,7 +354,10 @@ fun VideoVaultScreen(
                                     )
                                 }
                             }
-                            IconButton(onClick = { viewModel.clearSelection() }) {
+                            IconButton(
+                                onClick = { viewModel.clearSelection() },
+                                modifier = Modifier.pressPop3D(shape = CircleShape)
+                            ) {
                                 Icon(imageVector = Icons.Default.Close, contentDescription = "Clear Selection")
                             }
                         }
@@ -342,7 +377,9 @@ fun VideoVaultScreen(
                     FilterChip(
                         selected = selectedCollectionFilter == null,
                         onClick = { viewModel.setCollectionFilter(null) },
-                        label = { Text("All Collections") }
+                        label = { Text("All Collections") },
+                        elevation = FilterChipDefaults.filterChipElevation(elevation = 0.dp, pressedElevation = 0.dp),
+                        modifier = Modifier.pressPop3D(shape = RoundedCornerShape(8.dp))
                     )
                     availableCollections.forEach { colName ->
                         FilterChip(
@@ -354,7 +391,9 @@ fun VideoVaultScreen(
                                     viewModel.setCollectionFilter(colName)
                                 }
                             },
-                            label = { Text(colName) }
+                            label = { Text(colName) },
+                            elevation = FilterChipDefaults.filterChipElevation(elevation = 0.dp, pressedElevation = 0.dp),
+                            modifier = Modifier.pressPop3D(shape = RoundedCornerShape(8.dp))
                         )
                     }
                 }
@@ -373,7 +412,10 @@ fun VideoVaultScreen(
                         selected = filterOption == filter,
                         onClick = { viewModel.setFilterOption(filter) },
                         label = { Text(filter.displayName) },
-                        modifier = Modifier.testTag("video_filter_${filter.name.lowercase()}")
+                        elevation = FilterChipDefaults.filterChipElevation(elevation = 0.dp, pressedElevation = 0.dp),
+                        modifier = Modifier
+                            .pressPop3D(shape = RoundedCornerShape(8.dp))
+                            .testTag("video_filter_${filter.name.lowercase()}")
                     )
                 }
             }
@@ -499,6 +541,8 @@ fun VideoVaultScreen(
         val selectedItems = filteredVideos.filter { selectedItemIds.contains(it.metadata.id) }
         AlertDialog(
             onDismissRequest = { viewModel.dismissConfirmationDialog() },
+            containerColor = MaterialTheme.colorScheme.background,
+            tonalElevation = 0.dp,
             title = {
                 Text(
                     when (dialogType) {
@@ -525,7 +569,8 @@ fun VideoVaultScreen(
                             VideoConfirmationType.PERMANENT_DELETE -> viewModel.confirmPermanentDelete(selectedItems)
                             VideoConfirmationType.RESTORE -> viewModel.confirmRestore(selectedItems)
                         }
-                    }
+                    },
+                    modifier = Modifier.pressPop3D(shape = RoundedCornerShape(14.dp))
                 ) {
                     Text(
                         when (dialogType) {
@@ -538,7 +583,10 @@ fun VideoVaultScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { viewModel.dismissConfirmationDialog() }) {
+                TextButton(
+                    onClick = { viewModel.dismissConfirmationDialog() },
+                    modifier = Modifier.pressPop3D(shape = RoundedCornerShape(14.dp))
+                ) {
                     Text("Cancel")
                 }
             }
@@ -549,6 +597,8 @@ fun VideoVaultScreen(
     importProgress?.let { progress ->
         AlertDialog(
             onDismissRequest = { if (progress.isFinished) viewModel.dismissImportProgress() },
+            containerColor = MaterialTheme.colorScheme.background,
+            tonalElevation = 0.dp,
             title = { Text(if (progress.isFinished) "Import Completed" else "Encrypting Videos...") },
             text = {
                 Column {
@@ -580,7 +630,10 @@ fun VideoVaultScreen(
             },
             confirmButton = {
                 if (progress.isFinished) {
-                    TextButton(onClick = { viewModel.dismissImportProgress() }) {
+                    TextButton(
+                        onClick = { viewModel.dismissImportProgress() },
+                        modifier = Modifier.pressPop3D(shape = RoundedCornerShape(14.dp))
+                    ) {
                         Text("Done")
                     }
                 }
@@ -676,7 +729,10 @@ private fun EmptyVideoVaultState(
                 Spacer(modifier = Modifier.height(20.dp))
                 Button(
                     onClick = onImportClicked,
-                    modifier = Modifier.testTag("video_empty_import_button")
+                    elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp, pressedElevation = 0.dp),
+                    modifier = Modifier
+                        .pressPop3D(shape = RoundedCornerShape(14.dp))
+                        .testTag("video_empty_import_button")
                 ) {
                     Icon(imageVector = Icons.Default.VideoCall, contentDescription = null)
                     Spacer(modifier = Modifier.width(8.dp))

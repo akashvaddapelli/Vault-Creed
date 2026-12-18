@@ -1,9 +1,13 @@
 package com.example.ui.vault.password
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import com.example.ui.theme.SoftDivider
+import com.example.ui.theme.pressPop3D
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -87,24 +91,33 @@ fun PasswordCard(
     }
 
     val isFavorite = item.metadata.isFavorite
+    val interactionSource = remember { MutableInteractionSource() }
 
-    ElevatedCard(
+    Card(
         modifier = modifier
             .fillMaxWidth()
+            .pressPop3D(interactionSource = interactionSource, shape = RoundedCornerShape(16.dp))
             .clip(RoundedCornerShape(16.dp))
             .combinedClickable(
+                interactionSource = interactionSource,
+                indication = null,
                 onClick = onClick,
                 onLongClick = onLongClick
             )
             .testTag("password_card_${item.metadata.id}"),
-        colors = CardDefaults.elevatedCardColors(
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(
+            if (isSelected) 2.dp else 1.dp,
+            if (isSelected) MaterialTheme.colorScheme.primary else SoftDivider
+        ),
+        colors = CardDefaults.cardColors(
             containerColor = if (isSelected) {
                 MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
             } else {
                 MaterialTheme.colorScheme.surface
             }
         ),
-        elevation = CardDefaults.cardElevation(defaultElevation = if (isSelected) 6.dp else 2.dp)
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp, pressedElevation = 0.dp)
     ) {
         Row(
             modifier = Modifier
@@ -294,7 +307,7 @@ fun PasswordCard(
                 IconButton(
                     onClick = { onFavoriteClick?.invoke() },
                     modifier = Modifier
-                        .size(36.dp)
+                        .pressPop3D(shape = CircleShape)
                         .testTag("password_card_favorite_${item.metadata.id}")
                 ) {
                     Icon(

@@ -1,5 +1,7 @@
 package com.example.ui.vault
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -11,6 +13,8 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import com.example.ui.theme.SoftDivider
+import com.example.ui.theme.pressPop3D
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -239,7 +243,9 @@ fun CategoryDetailScreen(
                             navigationIcon = {
                                 IconButton(
                                     onClick = onBackClicked,
-                                    modifier = Modifier.testTag("category_detail_back_button")
+                                    modifier = Modifier
+                                        .pressPop3D(shape = CircleShape)
+                                        .testTag("category_detail_back_button")
                                 ) {
                                     Icon(
                                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
@@ -306,10 +312,17 @@ fun CategoryDetailScreen(
                             items(matchingItems, key = { it.id }) { entity ->
                                 val itemCategory = runCatching { VaultCategoryType.valueOf(entity.category) }
                                     .getOrDefault(VaultCategoryType.CUSTOM)
-                                ElevatedCard(
+                                val itemInteractionSource = remember { MutableInteractionSource() }
+                                Card(
                                     onClick = { onNavigateToCategory(itemCategory) },
+                                    interactionSource = itemInteractionSource,
                                     shape = RoundedCornerShape(14.dp),
-                                    modifier = Modifier.fillMaxWidth()
+                                    border = BorderStroke(1.dp, SoftDivider),
+                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp, pressedElevation = 0.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .pressPop3D(interactionSource = itemInteractionSource, shape = RoundedCornerShape(14.dp))
                                 ) {
                                     Row(
                                         modifier = Modifier

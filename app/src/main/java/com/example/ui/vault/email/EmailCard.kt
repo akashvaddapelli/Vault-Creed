@@ -3,8 +3,12 @@ package com.example.ui.vault.email
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import com.example.ui.theme.SoftDivider
+import com.example.ui.theme.pressPop3D
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AlternateEmail
 import androidx.compose.material.icons.filled.Attachment
@@ -14,6 +18,7 @@ import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -43,23 +48,29 @@ fun EmailCard(
     val dateFormat = SimpleDateFormat("MMM d, yyyy", Locale.getDefault())
     val formattedDate = dateFormat.format(Date(emailItem.modifiedAt))
 
+    val interactionSource = remember { MutableInteractionSource() }
+
     Card(
         modifier = modifier
             .fillMaxWidth()
             .padding(vertical = 4.dp, horizontal = 8.dp)
+            .pressPop3D(interactionSource = interactionSource, shape = RoundedCornerShape(16.dp))
             .combinedClickable(
+                interactionSource = interactionSource,
+                indication = null,
                 onClick = onClick,
                 onLongClick = onLongClick
             )
             .testTag("email_card_${emailItem.id}"),
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f)
+            containerColor = MaterialTheme.colorScheme.surface
         ),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp, pressedElevation = 0.dp),
         border = if (emailItem.isPinned) {
             BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
         } else {
-            null
+            BorderStroke(1.dp, SoftDivider)
         }
     ) {
         Column(
@@ -91,27 +102,25 @@ fun EmailCard(
                 Row {
                     IconButton(
                         onClick = onTogglePin,
-                        modifier = Modifier.size(24.dp)
+                        modifier = Modifier.pressPop3D(shape = CircleShape)
                     ) {
                         Icon(
                             imageVector = Icons.Default.PushPin,
                             contentDescription = "Pin Account",
                             tint = if (emailItem.isPinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(18.dp)
                         )
                     }
 
-                    Spacer(modifier = Modifier.width(4.dp))
-
                     IconButton(
                         onClick = onToggleFavorite,
-                        modifier = Modifier.size(24.dp)
+                        modifier = Modifier.pressPop3D(shape = CircleShape)
                     ) {
                         Icon(
                             imageVector = if (emailItem.isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
                             contentDescription = "Favorite Account",
                             tint = if (emailItem.isFavorite) Color.Red else MaterialTheme.colorScheme.outline,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                 }

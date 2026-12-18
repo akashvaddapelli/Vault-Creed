@@ -58,7 +58,8 @@ data class BaseVaultItem(
 
     // Remote Web Vault sync & retention metadata
     val driveFileId: String? = null,
-    val deletedAt: Long? = null
+    val deletedAt: Long? = null,
+    val driveTrashed: Boolean = false
 ) {
     /**
      * Backward-compatibility accessor for legacy encryptionVersion references.

@@ -1,16 +1,20 @@
 package com.example.ui.vault.video
 
 import android.graphics.Bitmap
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
+import com.example.ui.theme.SoftDivider
+import com.example.ui.theme.pressPop3D
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -60,21 +64,31 @@ fun VideoCard(
         }
     }
 
+    val interactionSource = remember { MutableInteractionSource() }
+
     Card(
         modifier = modifier
             .fillMaxWidth()
+            .pressPop3D(interactionSource = interactionSource, shape = RoundedCornerShape(12.dp))
             .clip(RoundedCornerShape(12.dp))
             .combinedClickable(
+                interactionSource = interactionSource,
+                indication = null,
                 onClick = {
                     if (isSelectionMode) onSelectionToggled() else onCardClicked()
                 },
                 onLongClick = onLongClicked
             )
             .testTag("video_card_${payload.metadata.id}"),
-        colors = CardDefaults.cardColors(
-            containerColor = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(
+            if (isSelected) 2.dp else 1.dp,
+            if (isSelected) MaterialTheme.colorScheme.primary else SoftDivider
         ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+        colors = CardDefaults.cardColors(
+            containerColor = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface
+        ),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp, pressedElevation = 0.dp)
     ) {
         Column {
             // Thumbnail Container
@@ -195,7 +209,7 @@ fun VideoCard(
 
                     IconButton(
                         onClick = onFavoriteToggled,
-                        modifier = Modifier.size(28.dp)
+                        modifier = Modifier.pressPop3D(shape = CircleShape)
                     ) {
                         Icon(
                             imageVector = if (payload.metadata.isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
@@ -226,7 +240,8 @@ fun VideoCard(
                         leadingIcon = {
                             Icon(imageVector = Icons.Default.Folder, contentDescription = null, modifier = Modifier.size(12.dp))
                         },
-                        modifier = Modifier.height(24.dp)
+                        elevation = AssistChipDefaults.assistChipElevation(elevation = 0.dp, pressedElevation = 0.dp),
+                        modifier = Modifier.pressPop3D(shape = RoundedCornerShape(8.dp))
                     )
                 }
 

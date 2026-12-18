@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">Android Helper</string>
+    <string name="app_name">Vault Creed</string>
     <string name="ai_assistant_title">AI Security Assistant</string>
     <string name="ai_assistant_subtitle">Gemini-powered guidance &amp; diagnostics</string>
     <string name="ai_assistant_privacy_badge">Level 1 Mode • Vault secrets stay local</string>

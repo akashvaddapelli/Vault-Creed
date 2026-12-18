@@ -4,9 +4,12 @@ import com.example.data.model.BaseVaultItem
 import com.example.data.model.VaultCategoryType
 import com.example.data.model.VaultItemPayload
 import com.example.data.model.VaultItemStatus
+import com.example.data.storage.contract.EncryptionService
 import com.example.data.storage.contract.MetadataService
+import com.example.data.storage.db.SensitiveMetadataCrypto
 import com.example.data.storage.db.VaultDao
 import com.example.data.storage.db.VaultEntityMapper
+import com.example.data.storage.db.VaultItemEntity
 import com.example.data.storage.db.VaultLegacyClassifier
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -16,8 +19,37 @@ import kotlinx.coroutines.flow.map
  * Room manages ONLY Level 2 protected item metadata schema, tag associations, and metadata-only search indexing.
  */
 class MetadataServiceImpl(
-    private val vaultDao: VaultDao
+    private val vaultDao: VaultDao,
+    private val encryptionService: EncryptionService = EncryptionServiceImpl()
 ) : MetadataService {
+
+    internal fun getEncryptionService(): EncryptionService = encryptionService
+
+    private suspend fun preparePayloadForStorage(payload: VaultItemPayload): VaultItemPayload {
+        return when (payload) {
+            is VaultItemPayload.Password -> {
+                SensitiveMetadataCrypto.preparePasswordPayloadForStorage(payload, encryptionService)
+                    .getOrElse { payload }
+            }
+            is VaultItemPayload.Email -> {
+                SensitiveMetadataCrypto.prepareEmailPayloadForStorage(payload, encryptionService)
+                    .getOrElse { payload }
+            }
+            else -> payload
+        }
+    }
+
+    internal suspend fun hydratePayload(payload: VaultItemPayload): VaultItemPayload {
+        return when (payload) {
+            is VaultItemPayload.Password -> SensitiveMetadataCrypto.hydratePasswordPayload(payload, encryptionService)
+            is VaultItemPayload.Email -> SensitiveMetadataCrypto.hydrateEmailPayload(payload, encryptionService)
+            else -> payload
+        }
+    }
+
+    internal suspend fun toDecryptedPayloadDomain(entity: VaultItemEntity): VaultItemPayload {
+        return hydratePayload(VaultEntityMapper.toPayloadDomain(entity))
+    }
 
     override suspend fun getMetadata(itemId: String): Result<BaseVaultItem?> {
         return try {
@@ -49,7 +81,8 @@ class MetadataServiceImpl(
 
     suspend fun saveMetadataWithPayload(payload: VaultItemPayload): Result<Unit> {
         return try {
-            val entity = VaultEntityMapper.toEntity(payload.metadata, payload)
+            val securedPayload = preparePayloadForStorage(payload)
+            val entity = VaultEntityMapper.toEntity(securedPayload.metadata, securedPayload)
             vaultDao.insertOrUpdateItem(entity)
             Result.success(Unit)
         } catch (e: Exception) {
@@ -60,7 +93,7 @@ class MetadataServiceImpl(
     suspend fun getPayload(itemId: String): Result<VaultItemPayload?> {
         return try {
             val entity = vaultDao.getItemById(itemId)
-            Result.success(entity?.let { VaultEntityMapper.toPayloadDomain(it) })
+            Result.success(entity?.let { toDecryptedPayloadDomain(it) })
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -69,7 +102,7 @@ class MetadataServiceImpl(
     suspend fun getAllPayloads(): List<VaultItemPayload> {
         return try {
             val allEntities = vaultDao.getAllItemsSync()
-            allEntities.map { VaultEntityMapper.toPayloadDomain(it) }
+            allEntities.map { toDecryptedPayloadDomain(it) }
         } catch (_: Exception) {
             emptyList()
         }
@@ -89,7 +122,8 @@ class MetadataServiceImpl(
                 is VaultItemPayload.Email -> existingPayload.copy(metadata = updatedMetadata)
                 is VaultItemPayload.Generic -> existingPayload.copy(metadata = updatedMetadata)
             }
-            val entity = VaultEntityMapper.toEntity(updatedPayload.metadata, updatedPayload)
+            val securedPayload = preparePayloadForStorage(updatedPayload)
+            val entity = VaultEntityMapper.toEntity(securedPayload.metadata, securedPayload)
             vaultDao.insertOrUpdateItem(entity)
             Result.success(Unit)
         } catch (e: Exception) {

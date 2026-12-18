@@ -14,6 +14,7 @@ import com.example.data.model.VaultItemStatus
 import com.example.data.storage.contract.*
 import com.example.data.storage.db.VaultDao
 import com.example.data.storage.db.VaultDatabase
+import com.example.data.storage.db.VaultSensitiveDataMigrator
 import com.example.data.storage.impl.*
 import com.example.data.storage.model.AuditEventType
 import com.example.data.storage.model.AuditLogSeverity
@@ -24,6 +25,7 @@ import com.example.data.vault.email.model.EmailContentPayload
 import com.example.security.SessionManager
 import com.example.ui.vault.BoundedImageDecoder
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.*
@@ -61,6 +63,15 @@ data class EmailVaultStatistics(
     val largestAttachments: List<EmailAttachment> = emptyList()
 )
 
+data class EmailDecryptedSummary(
+    val emailAddress: String = "",
+    val recoveryEmail: String = "",
+    val provider: String = "Generic IMAP/SMTP",
+    val attachmentCount: Int = 0,
+    val hasBackupCodes: Boolean = false,
+    val notes: String = ""
+)
+
 class EmailVaultViewModel(
     val emailImportService: EmailImportService,
     val storageRepository: StorageRepository,
@@ -76,7 +87,9 @@ class EmailVaultViewModel(
     val securityPreferences: SecurityPreferences? = null,
     private val imageDecoder: (ByteArray, Int) -> BoundedImageDecoder.DecodeResult = { bytes, maxDim ->
         BoundedImageDecoder.decodeByteArrayBounded(bytes, maxDim)
-    }
+    },
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val defaultDispatcher: CoroutineDispatcher = Dispatchers.Default
 ) : ViewModel() {
 
     private val _searchQuery = MutableStateFlow("")
@@ -106,9 +119,15 @@ class EmailVaultViewModel(
     private val _isLoading = MutableStateFlow(false)
     val isLoading = _isLoading.asStateFlow()
 
+    private val _decryptedSummaries = MutableStateFlow<Map<String, EmailDecryptedSummary>>(emptyMap())
+    val decryptedSummaries = _decryptedSummaries.asStateFlow()
+
     private var attachmentLoadJob: Job? = null
     @Volatile
     private var activeAttachmentGeneration: Long = 0L
+
+    private fun isSessionUnlocked(): Boolean =
+        sessionManager == null || (sessionManager.isApplicationSessionActive.value && sessionManager.isVaultSessionActive.value)
 
     init {
         if (sessionManager != null) {
@@ -121,26 +140,56 @@ class EmailVaultViewModel(
                     if (!active) {
                         dismissAttachmentViewer()
                         purgeActiveEmailContent()
+                    } else {
+                        viewModelScope.launch(ioDispatcher) {
+                            runCatching {
+                                VaultSensitiveDataMigrator.migrateLegacyPlaintextRowsIfNeeded(
+                                    vaultDao = vaultDao,
+                                    encryptionService = encryptionService,
+                                    storageRepository = storageRepository
+                                )
+                            }
+                            refreshDecryptedSummaries(storageRepository.observeItemsByCategory(VaultCategoryType.EMAILS).first())
+                        }
                     }
                 }
                 .launchIn(viewModelScope)
         }
     }
 
-    // Observed items from metadata index layer
+    // Observed items from metadata index layer + in-memory decrypted summaries while unlocked
     val emails: StateFlow<List<BaseVaultItem>> = combine(
         storageRepository.observeItemsByCategory(VaultCategoryType.EMAILS),
+        _decryptedSummaries,
         _searchQuery,
         _sortOption,
         _filterOption,
         _isTrashMode
-    ) { rawItems, query, sort, filter, isTrash ->
+    ) { args ->
+        @Suppress("UNCHECKED_CAST")
+        val rawItems = args[0] as List<BaseVaultItem>
+        @Suppress("UNCHECKED_CAST")
+        val summaries = args[1] as Map<String, EmailDecryptedSummary>
+        val query = args[2] as String
+        val sort = args[3] as EmailSortOption
+        val filter = args[4] as EmailFilterOption
+        val isTrash = args[5] as Boolean
+
         val statusFilter = if (isTrash) VaultItemStatus.TRASHED else VaultItemStatus.ACTIVE
         var filtered = rawItems.filter { it.status == statusFilter }
 
-        // Metadata Search
+        // In-memory Search (metadata + decrypted email fields)
         if (query.isNotBlank()) {
-            filtered = filtered.filter { it.matchesMetadataQuery(query) }
+            filtered = filtered.filter { item ->
+                val summary = summaries[item.id]
+                item.matchesMetadataQuery(query) ||
+                    (summary != null && (
+                        summary.emailAddress.contains(query, ignoreCase = true) ||
+                            summary.recoveryEmail.contains(query, ignoreCase = true) ||
+                            summary.provider.contains(query, ignoreCase = true) ||
+                            summary.notes.contains(query, ignoreCase = true)
+                        ))
+            }
         }
 
         // Apply Filter presets
@@ -148,22 +197,49 @@ class EmailVaultViewModel(
             EmailFilterOption.ALL -> filtered
             EmailFilterOption.FAVORITES -> filtered.filter { it.isFavorite }
             EmailFilterOption.PINNED -> filtered.filter { it.isPinned }
-            EmailFilterOption.GMAIL -> filtered.filter { it.title.lowercase().contains("gmail") || it.displayName?.lowercase()?.contains("gmail") == true }
-            EmailFilterOption.OUTLOOK -> filtered.filter { it.title.lowercase().contains("outlook") || it.displayName?.lowercase()?.contains("outlook") == true }
-            EmailFilterOption.PROTONMAIL -> filtered.filter { it.title.lowercase().contains("proton") || it.displayName?.lowercase()?.contains("proton") == true }
-            EmailFilterOption.HAS_ATTACHMENTS -> filtered.filter { it.sizeBytes > 0 } // Metadata approximation
-            EmailFilterOption.HAS_BACKUP_CODES -> filtered // Full filtering computed after decryption or using metadata tags
+            EmailFilterOption.GMAIL -> filtered.filter { item ->
+                val prov = summaries[item.id]?.provider.orEmpty()
+                prov.contains("gmail", ignoreCase = true) ||
+                    prov.contains("google", ignoreCase = true) ||
+                    item.title.contains("gmail", ignoreCase = true) ||
+                    item.displayName.contains("gmail", ignoreCase = true)
+            }
+            EmailFilterOption.OUTLOOK -> filtered.filter { item ->
+                val prov = summaries[item.id]?.provider.orEmpty()
+                prov.contains("outlook", ignoreCase = true) ||
+                    prov.contains("microsoft", ignoreCase = true) ||
+                    item.title.contains("outlook", ignoreCase = true) ||
+                    item.displayName.contains("outlook", ignoreCase = true)
+            }
+            EmailFilterOption.PROTONMAIL -> filtered.filter { item ->
+                val prov = summaries[item.id]?.provider.orEmpty()
+                prov.contains("proton", ignoreCase = true) ||
+                    item.title.contains("proton", ignoreCase = true) ||
+                    item.displayName.contains("proton", ignoreCase = true)
+            }
+            EmailFilterOption.HAS_ATTACHMENTS -> filtered.filter { item ->
+                (summaries[item.id]?.attachmentCount ?: 0) > 0 || item.sizeBytes > 0
+            }
+            EmailFilterOption.HAS_BACKUP_CODES -> filtered.filter { item ->
+                summaries[item.id]?.hasBackupCodes == true
+            }
         }
 
         // Apply Sorting
         filtered = when (sort) {
             EmailSortOption.ACCOUNT_NAME_AZ -> filtered.sortedBy { it.title.lowercase() }
             EmailSortOption.ACCOUNT_NAME_ZA -> filtered.sortedByDescending { it.title.lowercase() }
-            EmailSortOption.EMAIL_AZ -> filtered.sortedBy { it.id } // Fallback
-            EmailSortOption.PROVIDER -> filtered.sortedBy { it.title } // Sorted by provider name (approx via title)
+            EmailSortOption.EMAIL_AZ -> filtered.sortedBy {
+                summaries[it.id]?.emailAddress?.ifBlank { it.title }?.lowercase() ?: it.title.lowercase()
+            }
+            EmailSortOption.PROVIDER -> filtered.sortedBy {
+                summaries[it.id]?.provider?.lowercase() ?: it.title.lowercase()
+            }
             EmailSortOption.NEWEST -> filtered.sortedByDescending { it.modifiedAt }
             EmailSortOption.OLDEST -> filtered.sortedBy { it.modifiedAt }
-            EmailSortOption.ATTACHMENT_COUNT -> filtered.sortedByDescending { it.sizeBytes }
+            EmailSortOption.ATTACHMENT_COUNT -> filtered.sortedByDescending {
+                summaries[it.id]?.attachmentCount ?: 0
+            }
         }
 
         // Put pinned elements first
@@ -171,16 +247,81 @@ class EmailVaultViewModel(
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     init {
-        // Automatically compile statistics when email records are updated
-        viewModelScope.launch(Dispatchers.Default) {
+        viewModelScope.launch(ioDispatcher) {
             runCatching {
                 trashService.applyRetentionPolicy(
                     com.example.data.storage.model.TrashRetentionPolicy(retentionDays = 30)
                 )
             }
+            runCatching {
+                VaultSensitiveDataMigrator.migrateLegacyPlaintextRowsIfNeeded(
+                    vaultDao = vaultDao,
+                    encryptionService = encryptionService,
+                    storageRepository = storageRepository
+                )
+            }
+            storageRepository.observeItemsByCategory(VaultCategoryType.EMAILS).collect { rawList ->
+                if (isSessionUnlocked()) {
+                    refreshDecryptedSummaries(rawList)
+                } else {
+                    _decryptedSummaries.value = emptyMap()
+                }
+            }
+        }
+        viewModelScope.launch(defaultDispatcher) {
             emails.collect { list ->
                 calculateStats(list)
             }
+        }
+    }
+
+    private suspend fun refreshDecryptedSummaries(items: List<BaseVaultItem>) {
+        if (!isSessionUnlocked()) {
+            _decryptedSummaries.value = emptyMap()
+            return
+        }
+        val metaImpl = metadataService as? MetadataServiceImpl
+        val map = LinkedHashMap<String, EmailDecryptedSummary>(items.size)
+        for (item in items) {
+            if (!isSessionUnlocked()) {
+                _decryptedSummaries.value = emptyMap()
+                return
+            }
+            val metaPayload = runCatching {
+                metaImpl?.getPayload(item.id)?.getOrNull() as? VaultItemPayload.Email
+            }.getOrNull()
+            val bytesRes = runCatching { storageRepository.getItemRawBytes(item.id) }.getOrNull()
+            val encContent = if (bytesRes != null && bytesRes.isSuccess) {
+                val bytes = bytesRes.getOrThrow()
+                try {
+                    EmailContentPayload.fromJsonString(String(bytes, Charsets.UTF_8))
+                } catch (_: Exception) {
+                    null
+                } finally {
+                    bytes.fill(0)
+                }
+            } else {
+                null
+            }
+            if (encContent != null || metaPayload != null) {
+                map[item.id] = EmailDecryptedSummary(
+                    emailAddress = encContent?.emailAddress?.ifBlank { metaPayload?.emailAddress.orEmpty() }
+                        ?: metaPayload?.emailAddress.orEmpty(),
+                    recoveryEmail = encContent?.recoveryEmail?.ifBlank { metaPayload?.recoveryEmail.orEmpty() }
+                        ?: metaPayload?.recoveryEmail.orEmpty(),
+                    provider = encContent?.provider?.ifBlank { metaPayload?.provider.orEmpty() }
+                        ?: metaPayload?.provider
+                        ?: "Generic IMAP/SMTP",
+                    attachmentCount = encContent?.attachments?.size ?: (metaPayload?.threadCount ?: 0),
+                    hasBackupCodes = encContent?.backupCodes?.isNotEmpty() == true,
+                    notes = encContent?.notes.orEmpty()
+                )
+            }
+        }
+        if (isSessionUnlocked()) {
+            _decryptedSummaries.value = map
+        } else {
+            _decryptedSummaries.value = emptyMap()
         }
     }
 
@@ -211,7 +352,7 @@ class EmailVaultViewModel(
             return
         }
 
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(ioDispatcher) {
             _isLoading.value = true
             try {
                 val result = storageRepository.getItemRawBytes(emailId)
@@ -242,6 +383,7 @@ class EmailVaultViewModel(
     private fun purgeActiveEmailContent() {
         dismissAttachmentViewer()
         _activeEmailContent.value = null
+        _decryptedSummaries.value = emptyMap()
     }
 
     // Save or update active email record
@@ -259,7 +401,7 @@ class EmailVaultViewModel(
         isPinned: Boolean,
         tags: List<com.example.data.model.VaultTag>
     ) {
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(ioDispatcher) {
             _isLoading.value = true
             val currentId = _selectedEmailId.value
             val currentPayload = _activeEmailContent.value
@@ -307,7 +449,7 @@ class EmailVaultViewModel(
     // Encrypted Attachment Management
     fun addAttachmentToEmail(uri: Uri, filename: String) {
         val emailId = _selectedEmailId.value ?: return
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(ioDispatcher) {
             _isLoading.value = true
             val result = emailImportService.addAttachment(emailId, uri, filename)
             if (result.isSuccess) {
@@ -322,7 +464,7 @@ class EmailVaultViewModel(
         if (_activeAttachmentState.value?.attachment?.id == attachmentId) {
             dismissAttachmentViewer()
         }
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(ioDispatcher) {
             _isLoading.value = true
             val result = emailImportService.deleteAttachment(emailId, attachmentId)
             if (result.isSuccess) {
@@ -369,7 +511,7 @@ class EmailVaultViewModel(
         val generation = activeAttachmentGeneration
         val startingVaultSessionId = sessionManager?.getVaultSessionId()
 
-        attachmentLoadJob = viewModelScope.launch(Dispatchers.IO) {
+        attachmentLoadJob = viewModelScope.launch(ioDispatcher) {
             fun isSessionLocked(): Boolean =
                 sessionManager != null && (
                     !sessionManager.isApplicationSessionActive.value ||
@@ -523,7 +665,7 @@ class EmailVaultViewModel(
     }
 
     fun toggleFavorite(item: BaseVaultItem) {
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(ioDispatcher) {
             metadataService.updateMetadata(item.id) {
                 it.copy(isFavorite = !it.isFavorite)
             }
@@ -531,7 +673,7 @@ class EmailVaultViewModel(
     }
 
     fun togglePin(item: BaseVaultItem) {
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(ioDispatcher) {
             metadataService.updateMetadata(item.id) {
                 it.copy(isPinned = !it.isPinned)
             }
@@ -539,7 +681,7 @@ class EmailVaultViewModel(
     }
 
     fun moveEmailToTrash(emailId: String) {
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(ioDispatcher) {
             storageRepository.deleteItem(emailId)
             auditLogService?.logEvent(
                 eventType = AuditEventType.EMAIL_CREATED, // Approximate event
@@ -553,7 +695,7 @@ class EmailVaultViewModel(
     }
 
     fun restoreEmailFromTrash(emailId: String) {
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(ioDispatcher) {
             trashService.restoreFromTrash(emailId)
             auditLogService?.logEvent(
                 eventType = AuditEventType.EMAIL_RESTORED,
@@ -564,7 +706,7 @@ class EmailVaultViewModel(
     }
 
     fun deleteEmailPermanently(emailId: String) {
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(ioDispatcher) {
             // Read email payload first to delete all attachments
             val bytesRes = storageRepository.getItemRawBytes(emailId)
             if (bytesRes.isSuccess) {
@@ -596,7 +738,7 @@ class EmailVaultViewModel(
             return
         }
 
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(ioDispatcher) {
             var totalAccounts = 0
             var totalAttachmentsCount = 0
             var totalSizeBytes = 0L
@@ -662,7 +804,7 @@ class EmailVaultViewModel(
 
             val encryptionService: EncryptionService = EncryptionServiceImpl()
             val storageService: StorageService = StorageServiceImpl(context.applicationContext)
-            val metadataService: MetadataService = MetadataServiceImpl(vaultDao)
+            val metadataService: MetadataService = MetadataServiceImpl(vaultDao, encryptionService)
             val integrityService: IntegrityService = IntegrityServiceImpl(storageService, metadataService)
             val appContext = context.applicationContext
             val syncCoordinator = com.example.data.webvault.WebVaultSyncCoordinator.getInstance(appContext)

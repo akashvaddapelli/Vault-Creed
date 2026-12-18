@@ -182,6 +182,9 @@ abstract class VaultDatabase : RoomDatabase() {
         fun liveWebVaultSyncJobDao(context: Context): WebVaultSyncJobDao {
             val appContext = context.applicationContext
             return object : WebVaultSyncJobDao {
+                override suspend fun getAllJobsSync(): List<WebVaultSyncJobEntity> =
+                    getInstance(appContext).webVaultSyncJobDao().getAllJobsSync()
+
                 override suspend fun getActiveJobsSync(): List<WebVaultSyncJobEntity> =
                     getInstance(appContext).webVaultSyncJobDao().getActiveJobsSync()
 

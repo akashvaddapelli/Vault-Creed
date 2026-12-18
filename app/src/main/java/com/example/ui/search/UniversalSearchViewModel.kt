@@ -9,8 +9,10 @@ import com.example.data.model.BaseVaultItem
 import com.example.data.model.VaultCategoryType
 import com.example.data.model.VaultItemStatus
 import com.example.data.storage.contract.AuditLogService
+import com.example.data.storage.contract.EncryptionService
 import com.example.data.storage.contract.MetadataService
 import com.example.data.storage.contract.StorageRepository
+import com.example.data.storage.db.SensitiveMetadataCrypto
 import com.example.data.storage.db.VaultDatabase
 import com.example.data.storage.db.VaultLegacyClassifier
 import com.example.data.storage.impl.AuditLogServiceImpl
@@ -22,6 +24,7 @@ import com.example.data.storage.impl.IntegrityServiceImpl
 import com.example.data.storage.impl.TrashServiceImpl
 import com.example.data.storage.model.AuditEventType
 import com.example.data.storage.model.AuditLogSeverity
+import com.example.data.model.VaultItemPayload
 import com.example.data.vault.email.model.EmailContentPayload
 import com.example.data.vault.note.model.NoteContentPayload
 import com.example.security.SessionManager
@@ -75,7 +78,8 @@ class UniversalSearchViewModel(
     private val sessionManager: SessionManager,
     private val auditLogService: AuditLogService? = null,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
-    private val timeMillisProvider: () -> Long = { System.currentTimeMillis() }
+    private val timeMillisProvider: () -> Long = { System.currentTimeMillis() },
+    private val encryptionService: EncryptionService? = null
 ) : ViewModel() {
 
     private val _isSearchAuthorized = MutableStateFlow(false)
@@ -104,6 +108,9 @@ class UniversalSearchViewModel(
 
     // Cache of decrypted notes content for the active session to speed up content search
     private val notesContentCache = ConcurrentHashMap<String, String>()
+    // Session-scoped caches of decrypted password/email searchable fields (cleared on lock/dispose)
+    private val passwordSearchCache = ConcurrentHashMap<String, String>()
+    private val emailSearchCache = ConcurrentHashMap<String, String>()
     // Session-scoped cache mapping legacy attachment IDs -> parent email IDs
     private val resolvedAttachmentParentMap = ConcurrentHashMap<String, String>()
 
@@ -218,6 +225,10 @@ class UniversalSearchViewModel(
 
                             if (matchesMeta || matchesAttachment) {
                                 true
+                            } else if (item.category == VaultCategoryType.PASSWORDS) {
+                                getOrDecryptPasswordSearchText(item.id).contains(query, ignoreCase = true)
+                            } else if (item.category == VaultCategoryType.EMAILS) {
+                                getOrDecryptEmailSearchText(item.id).contains(query, ignoreCase = true)
                             } else if (contentSearchNotes && item.category == VaultCategoryType.NOTES) {
                                 // Ephemerally search decrypted notes content
                                 val content = getOrDecryptNoteContent(item.id)
@@ -431,6 +442,8 @@ class UniversalSearchViewModel(
         _enableContentSearchForNotes.value = false
         _recentSearches.value = emptyList()
         notesContentCache.clear()
+        passwordSearchCache.clear()
+        emailSearchCache.clear()
         resolvedAttachmentParentMap.clear()
     }
 
@@ -515,6 +528,84 @@ class UniversalSearchViewModel(
             } else {
                 ""
             }
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
+    private suspend fun getOrDecryptPasswordSearchText(itemId: String): String {
+        if (!isAuthorizedForProtectedSearch()) {
+            passwordSearchCache.clear()
+            return ""
+        }
+        passwordSearchCache[itemId]?.let { return it }
+        return try {
+            val metaImpl = metadataService as? MetadataServiceImpl ?: return ""
+            val rawPayload = metaImpl.getPayload(itemId).getOrNull() as? VaultItemPayload.Password ?: return ""
+            val hydrated = if (encryptionService != null && rawPayload.encryptedSensitiveFields.isNotBlank()) {
+                SensitiveMetadataCrypto.hydratePasswordPayload(rawPayload, encryptionService)
+            } else {
+                rawPayload
+            }
+            if (!isAuthorizedForProtectedSearch()) {
+                passwordSearchCache.clear()
+                return ""
+            }
+            val text = listOf(
+                hydrated.username,
+                hydrated.email,
+                hydrated.websiteUrl,
+                hydrated.recoveryEmail,
+                hydrated.metadata.notes,
+                hydrated.categoryName
+            ).filter { it.isNotBlank() }.joinToString("\n")
+            passwordSearchCache[itemId] = text
+            text
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
+    private suspend fun getOrDecryptEmailSearchText(itemId: String): String {
+        if (!isAuthorizedForProtectedSearch()) {
+            emailSearchCache.clear()
+            return ""
+        }
+        emailSearchCache[itemId]?.let { return it }
+        return try {
+            val parts = mutableListOf<String>()
+            val bytesResult = storageRepository.getItemRawBytes(itemId)
+            if (bytesResult.isSuccess) {
+                val bytes = bytesResult.getOrThrow()
+                try {
+                    val payload = EmailContentPayload.fromJsonString(String(bytes, Charsets.UTF_8))
+                    parts.add(payload.emailAddress)
+                    parts.add(payload.recoveryEmail)
+                    parts.add(payload.provider)
+                    parts.add(payload.notes)
+                } finally {
+                    bytes.fill(0)
+                }
+            }
+            val metaImpl = metadataService as? MetadataServiceImpl
+            val metaEmail = metaImpl?.getPayload(itemId)?.getOrNull() as? VaultItemPayload.Email
+            if (metaEmail != null) {
+                val hydrated = if (encryptionService != null && metaEmail.encryptedSensitiveFields.isNotBlank()) {
+                    SensitiveMetadataCrypto.hydrateEmailPayload(metaEmail, encryptionService)
+                } else {
+                    metaEmail
+                }
+                parts.add(hydrated.emailAddress)
+                parts.add(hydrated.recoveryEmail)
+                parts.add(hydrated.provider)
+            }
+            if (!isAuthorizedForProtectedSearch()) {
+                emailSearchCache.clear()
+                return ""
+            }
+            val text = parts.filter { it.isNotBlank() }.joinToString("\n")
+            emailSearchCache[itemId] = text
+            text
         } catch (_: Exception) {
             ""
         }
@@ -713,7 +804,7 @@ class UniversalSearchViewModel(
 
             val encryptionService = EncryptionServiceImpl()
             val storageService = StorageServiceImpl(appContext)
-            val metadataService = MetadataServiceImpl(vaultDao)
+            val metadataService = MetadataServiceImpl(vaultDao, encryptionService)
             val integrityService = IntegrityServiceImpl(storageService, metadataService)
             val syncCoordinator = com.example.data.webvault.WebVaultSyncCoordinator.getInstance(appContext)
             val trashService = TrashServiceImpl(
@@ -742,7 +833,8 @@ class UniversalSearchViewModel(
                 metadataService = metadataService,
                 securityPreferences = securityPreferences,
                 sessionManager = sessionManager,
-                auditLogService = auditLogService
+                auditLogService = auditLogService,
+                encryptionService = encryptionService
             ) as T
         }
     }

@@ -1,6 +1,7 @@
 package com.example.ui.health
 
 import androidx.compose.animation.*
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -21,6 +22,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.storage.model.StorageHealthStatus
+import com.example.ui.theme.SoftDivider
+import com.example.ui.theme.pressPop3D
 import java.text.DecimalFormat
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -42,12 +45,18 @@ fun StorageHealthDashboardScreen(
             CenterAlignedTopAppBar(
                 title = { Text("Storage Health & Diagnostics", fontWeight = FontWeight.Bold) },
                 navigationIcon = {
-                    IconButton(onClick = onBackClicked) {
+                    IconButton(
+                        onClick = onBackClicked,
+                        modifier = Modifier.pressPop3D(shape = CircleShape)
+                    ) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                     }
                 },
                 actions = {
-                    IconButton(onClick = { viewModel.loadHealthAndStats() }) {
+                    IconButton(
+                        onClick = { viewModel.loadHealthAndStats() },
+                        modifier = Modifier.pressPop3D(shape = CircleShape)
+                    ) {
                         Icon(Icons.Default.Refresh, contentDescription = "Refresh stats")
                     }
                 }
@@ -75,7 +84,9 @@ fun StorageHealthDashboardScreen(
                 Text("Vault & Cache Locations", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 Card(
                     shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f))
+                    border = BorderStroke(1.dp, SoftDivider),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp, pressedElevation = 0.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                 ) {
                     Column(
                         modifier = Modifier.padding(16.dp),
@@ -115,7 +126,9 @@ fun StorageHealthDashboardScreen(
             statistics?.categoryBreakdown?.let { breakdown ->
                 Card(
                     shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f))
+                    border = BorderStroke(1.dp, SoftDivider),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp, pressedElevation = 0.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                 ) {
                     Column(
                         modifier = Modifier.padding(16.dp),
@@ -140,11 +153,13 @@ fun StorageHealthDashboardScreen(
             Text("System Integrity Scanner", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             Card(
                 shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, SoftDivider),
+                elevation = CardDefaults.cardElevation(defaultElevation = 0.dp, pressedElevation = 0.dp),
                 colors = CardDefaults.cardColors(
                     containerColor = if (diagnosticReport.orphanedFileCount > 0 || diagnosticReport.missingPayloadCount > 0) {
                         MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.15f)
                     } else {
-                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+                        MaterialTheme.colorScheme.surface
                     }
                 )
             ) {
@@ -196,12 +211,16 @@ fun StorageHealthDashboardScreen(
                         Button(
                             onClick = { viewModel.repairVault() },
                             enabled = !isRepairing,
+                            elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp, pressedElevation = 0.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
                             shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth().testTag("diagnostics_repair_btn")
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .pressPop3D(shape = RoundedCornerShape(12.dp))
+                                .testTag("diagnostics_repair_btn")
                         ) {
                             if (isRepairing) {
-                                CircularProgressIndicator(modifier = Modifier.size(18.dp), color = Color.White)
+                                CircularProgressIndicator(modifier = Modifier.size(18.dp), color = MaterialTheme.colorScheme.onError)
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text("Repairing and calibrating...")
                             } else {
@@ -235,7 +254,9 @@ fun StorageHealthDashboardScreen(
             Text("Cryptographic Security Specifications", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             Card(
                 shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f))
+                border = BorderStroke(1.dp, SoftDivider),
+                elevation = CardDefaults.cardElevation(defaultElevation = 0.dp, pressedElevation = 0.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),

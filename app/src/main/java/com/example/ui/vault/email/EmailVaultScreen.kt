@@ -5,7 +5,11 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import com.example.ui.theme.SoftDivider
+import com.example.ui.theme.pressPop3D
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
@@ -36,6 +40,7 @@ fun EmailVaultScreen(
     val selectedEmailId by viewModel.selectedEmailId.collectAsState()
     val activeEmailContent by viewModel.activeEmailContent.collectAsState()
     val activeAttachmentState by viewModel.activeAttachmentState.collectAsState()
+    val decryptedSummaries by viewModel.decryptedSummaries.collectAsState()
 
     var showStatsDialog by remember { mutableStateOf(false) }
     var emailToDelete by remember { mutableStateOf<BaseVaultItem?>(null) }
@@ -55,15 +60,24 @@ fun EmailVaultScreen(
                     )
                 },
                 navigationIcon = {
-                    IconButton(onClick = onBackClicked) {
+                    IconButton(
+                        onClick = onBackClicked,
+                        modifier = Modifier.pressPop3D(shape = CircleShape)
+                    ) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                     }
                 },
                 actions = {
-                    IconButton(onClick = { showStatsDialog = true }) {
+                    IconButton(
+                        onClick = { showStatsDialog = true },
+                        modifier = Modifier.pressPop3D(shape = CircleShape)
+                    ) {
                         Icon(Icons.Default.QueryStats, contentDescription = "Email Statistics")
                     }
-                    IconButton(onClick = { viewModel.setTrashMode(!isTrashMode) }) {
+                    IconButton(
+                        onClick = { viewModel.setTrashMode(!isTrashMode) },
+                        modifier = Modifier.pressPop3D(shape = CircleShape)
+                    ) {
                         Icon(
                             imageVector = if (isTrashMode) Icons.Default.Inventory else Icons.Default.Delete,
                             contentDescription = if (isTrashMode) "Active Accounts" else "Recently deleted",
@@ -80,8 +94,12 @@ fun EmailVaultScreen(
                         viewModel.selectEmail(null)
                         showAddEditDialog = true
                     },
+                    shape = CircleShape,
+                    elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 0.dp, pressedElevation = 0.dp),
                     containerColor = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.testTag("add_email_fab")
+                    modifier = Modifier
+                        .pressPop3D(shape = CircleShape)
+                        .testTag("add_email_fab")
                 ) {
                     Icon(Icons.Default.Add, contentDescription = "Add Credentials")
                 }
@@ -100,6 +118,7 @@ fun EmailVaultScreen(
                     .fillMaxWidth()
                     .padding(8.dp),
                 shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, SoftDivider),
                 color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.3f)
             ) {
                 Row(
@@ -157,7 +176,9 @@ fun EmailVaultScreen(
                         selected = true,
                         onClick = { showSortMenu = true },
                         label = { Text(sortOption.displayName) },
-                        trailingIcon = { Icon(Icons.Default.ArrowDropDown, contentDescription = null) }
+                        trailingIcon = { Icon(Icons.Default.ArrowDropDown, contentDescription = null) },
+                        elevation = InputChipDefaults.inputChipElevation(elevation = 0.dp, pressedElevation = 0.dp),
+                        modifier = Modifier.pressPop3D(shape = RoundedCornerShape(8.dp))
                     )
                     DropdownMenu(expanded = showSortMenu, onDismissRequest = { showSortMenu = false }) {
                         EmailSortOption.values().forEach { option ->
@@ -179,7 +200,9 @@ fun EmailVaultScreen(
                         selected = true,
                         onClick = { showFilterMenu = true },
                         label = { Text(filterOption.displayName) },
-                        trailingIcon = { Icon(Icons.Default.FilterList, contentDescription = null) }
+                        trailingIcon = { Icon(Icons.Default.FilterList, contentDescription = null) },
+                        elevation = InputChipDefaults.inputChipElevation(elevation = 0.dp, pressedElevation = 0.dp),
+                        modifier = Modifier.pressPop3D(shape = RoundedCornerShape(8.dp))
                     )
                     DropdownMenu(expanded = showFilterMenu, onDismissRequest = { showFilterMenu = false }) {
                         EmailFilterOption.values().forEach { option ->
@@ -237,11 +260,12 @@ fun EmailVaultScreen(
                         .weight(1f)
                 ) {
                     items(emails, key = { it.id }) { email ->
+                        val summary = decryptedSummaries[email.id]
                         EmailCard(
                             emailItem = email,
-                            emailAddress = email.id, // Decrypted on-demand or represented in ID metadata mapping
-                            provider = "Generic", // Approximate representation
-                            attachmentCount = 0,
+                            emailAddress = summary?.emailAddress ?: "",
+                            provider = summary?.provider ?: "Generic",
+                            attachmentCount = summary?.attachmentCount ?: 0,
                             onClick = {
                                 if (isTrashMode) {
                                     emailToDelete = email

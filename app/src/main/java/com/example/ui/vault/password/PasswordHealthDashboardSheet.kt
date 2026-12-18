@@ -1,5 +1,6 @@
 package com.example.ui.vault.password
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -20,6 +21,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.SecureFlagPolicy
 import com.example.data.vault.password.PasswordHealthReport
+import com.example.ui.theme.SoftDivider
+import com.example.ui.theme.pressPop3D
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -31,7 +34,8 @@ fun PasswordHealthDashboardSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = MaterialTheme.colorScheme.surface,
+        containerColor = MaterialTheme.colorScheme.background,
+        tonalElevation = 0.dp,
         properties = ModalBottomSheetProperties(securePolicy = SecureFlagPolicy.SecureOn),
         modifier = modifier.testTag("password_health_dashboard_sheet")
     ) {
@@ -62,7 +66,10 @@ fun PasswordHealthDashboardSheet(
                     )
                 }
 
-                IconButton(onClick = onDismiss) {
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.pressPop3D(shape = CircleShape)
+                ) {
                     Icon(imageVector = Icons.Default.Close, contentDescription = "Close")
                 }
             }
@@ -83,6 +90,8 @@ fun PasswordHealthDashboardSheet(
 
                     Card(
                         shape = RoundedCornerShape(20.dp),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+                        border = BorderStroke(1.dp, scoreColor.copy(alpha = 0.3f)),
                         colors = CardDefaults.cardColors(containerColor = scoreColor.copy(alpha = 0.1f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -214,7 +223,9 @@ fun PasswordHealthDashboardSheet(
                 items(report.securityInsights) { insight ->
                     Card(
                         shape = RoundedCornerShape(12.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+                        border = BorderStroke(1.dp, SoftDivider),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(

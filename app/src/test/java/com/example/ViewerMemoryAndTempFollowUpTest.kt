@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.viewModelScope
 import androidx.room.Room
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
@@ -31,11 +32,13 @@ import com.example.ui.vault.image.ImageGalleryViewModel
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -170,9 +173,11 @@ class ViewerMemoryAndTempFollowUpTest {
         override suspend fun migrateKeyProfile(targetVersion: Int): Result<Unit> = Result.success(Unit)
     }
 
+    private val testDispatcher = UnconfinedTestDispatcher()
+
     @Before
     fun setUp() {
-        Dispatchers.setMain(UnconfinedTestDispatcher())
+        Dispatchers.setMain(testDispatcher)
         if (Security.getProvider("AndroidKeyStore") == null) {
             Security.addProvider(TestAndroidKeyStoreProvider())
             installedTestKeyStoreProvider = true
@@ -233,11 +238,19 @@ class ViewerMemoryAndTempFollowUpTest {
     }
 
     private val storesToClear = mutableListOf<ViewModelStore>()
+    private val trackedViewModelJobs = mutableListOf<Job>()
 
     @After
     fun tearDown() {
         storesToClear.forEach { runCatching { it.clear() } }
         storesToClear.clear()
+        val jobs = trackedViewModelJobs.toList()
+        trackedViewModelJobs.clear()
+        runBlocking {
+            withTimeout(5_000L) {
+                jobs.forEach { it.join() }
+            }
+        }
         if (::db.isInitialized) {
             db.close()
         }
@@ -277,6 +290,7 @@ class ViewerMemoryAndTempFollowUpTest {
             cacheCleanupDispatcher = Dispatchers.IO,
             imageDecoder = imageDecoder
         )
+        vm.viewModelScope.coroutineContext[Job]?.let { trackedViewModelJobs.add(it) }
         val store = ViewModelStore()
         store.put(UUID.randomUUID().toString(), vm)
         storesToClear.add(store)
@@ -301,8 +315,11 @@ class ViewerMemoryAndTempFollowUpTest {
             auditLogService = auditLogService,
             sessionManager = sessionManager,
             securityPreferences = null,
-            imageDecoder = imageDecoder
+            imageDecoder = imageDecoder,
+            ioDispatcher = testDispatcher,
+            defaultDispatcher = testDispatcher
         )
+        vm.viewModelScope.coroutineContext[Job]?.let { trackedViewModelJobs.add(it) }
         val store = ViewModelStore()
         store.put(UUID.randomUUID().toString(), vm)
         storesToClear.add(store)

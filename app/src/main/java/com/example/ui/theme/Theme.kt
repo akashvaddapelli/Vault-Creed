@@ -10,42 +10,50 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalContext
 
-private val DarkColorScheme = darkColorScheme(
-    primary = EmeraldPrimaryDark,
-    onPrimary = EmeraldOnPrimaryDark,
-    primaryContainer = EmeraldContainerDark,
-    onPrimaryContainer = EmeraldOnContainerDark,
-    secondary = CyberBlueSecondaryDark,
-    onSecondary = CyberBlueOnSecondaryDark,
-    secondaryContainer = CyberBlueContainerDark,
-    onSecondaryContainer = CyberBlueOnContainerDark,
-    background = BackgroundDark,
-    surface = SurfaceDark,
-    onSurface = OnSurfaceDark,
-    surfaceVariant = SurfaceVariantDark,
-    onSurfaceVariant = OnSurfaceVariantDark
+private val LightColorScheme = lightColorScheme(
+    primary = LightSaffron,
+    onPrimary = CharcoalText,
+    primaryContainer = SoftYellowHighlight,
+    onPrimaryContainer = CharcoalText,
+    secondary = GoldSecurity,
+    onSecondary = CharcoalText,
+    secondaryContainer = CreamSurface,
+    onSecondaryContainer = CharcoalText,
+    background = LuxuryWhite,
+    onBackground = CharcoalText,
+    surface = CreamSurface,
+    onSurface = CharcoalText,
+    surfaceVariant = CreamSurface,
+    onSurfaceVariant = WarmGreyText,
+    outline = SoftDivider,
+    error = BrickRedError,
+    onError = LuxuryWhite
 )
 
-private val LightColorScheme = lightColorScheme(
-    primary = EmeraldPrimaryLight,
-    onPrimary = EmeraldOnPrimaryLight,
-    primaryContainer = EmeraldContainerLight,
-    onPrimaryContainer = EmeraldOnContainerLight,
-    secondary = CyberBlueSecondaryLight,
-    onSecondary = CyberBlueOnSecondaryLight,
-    secondaryContainer = CyberBlueContainerLight,
-    onSecondaryContainer = CyberBlueOnContainerLight,
-    background = BackgroundLight,
-    surface = SurfaceLight,
-    onSurface = OnSurfaceLight,
-    surfaceVariant = SurfaceVariantLight,
-    onSurfaceVariant = OnSurfaceVariantLight
+private val DarkColorScheme = darkColorScheme(
+    primary = LightSaffron,
+    onPrimary = WarmCharcoalBg,
+    primaryContainer = DarkCreamCard,
+    onPrimaryContainer = SoftYellowHighlight,
+    secondary = GoldSecurity,
+    onSecondary = WarmCharcoalBg,
+    secondaryContainer = DarkCreamCard,
+    onSecondaryContainer = DarkText,
+    background = WarmCharcoalBg,
+    onBackground = DarkText,
+    surface = DarkCreamCard,
+    onSurface = DarkText,
+    surfaceVariant = DarkCreamCard,
+    onSurfaceVariant = DarkWarmGrey,
+    outline = DarkDivider,
+    error = BrickRedError,
+    onError = WarmCharcoalBg
 )
 
 @Composable
 fun AndroidHelperTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
-    dynamicColor: Boolean = false, // Keep consistent branding colors
+    dynamicColor: Boolean = false,
     content: @Composable () -> Unit
 ) {
     val colorScheme = when {
@@ -60,6 +68,7 @@ fun AndroidHelperTheme(
     MaterialTheme(
         colorScheme = colorScheme,
         typography = Typography,
+        shapes = VaultShapes,
         content = content
     )
 }

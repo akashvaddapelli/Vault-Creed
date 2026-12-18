@@ -65,6 +65,7 @@ class TrashServiceImpl(
                 item.copy(
                     status = VaultItemStatus.ACTIVE,
                     deletedAt = null,
+                    driveTrashed = false,
                     modifiedAt = now
                 )
             }

@@ -3,15 +3,19 @@ package com.example.ui.vault.note
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import com.example.ui.theme.SoftDivider
+import com.example.ui.theme.pressPop3D
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -48,23 +52,29 @@ fun NoteCard(
         MaterialTheme.colorScheme.primary
     }
 
+    val interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+
     Card(
         modifier = modifier
             .fillMaxWidth()
             .padding(vertical = 4.dp, horizontal = 8.dp)
+            .pressPop3D(interactionSource = interactionSource, shape = RoundedCornerShape(16.dp))
             .combinedClickable(
+                interactionSource = interactionSource,
+                indication = null,
                 onClick = onClick,
                 onLongClick = onLongClick
             )
             .testTag("note_card_${note.id}"),
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f)
+            containerColor = MaterialTheme.colorScheme.surface
         ),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp, pressedElevation = 0.dp),
         border = if (note.isPinned) {
             BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
         } else {
-            null
+            BorderStroke(1.dp, SoftDivider)
         }
     ) {
         Column(
@@ -101,27 +111,25 @@ fun NoteCard(
                 Row {
                     IconButton(
                         onClick = onTogglePin,
-                        modifier = Modifier.size(24.dp)
+                        modifier = Modifier.pressPop3D(shape = CircleShape)
                     ) {
                         Icon(
                             imageVector = Icons.Default.PushPin,
                             contentDescription = "Pin Note",
                             tint = if (note.isPinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(18.dp)
                         )
                     }
 
-                    Spacer(modifier = Modifier.width(4.dp))
-
                     IconButton(
                         onClick = onToggleFavorite,
-                        modifier = Modifier.size(24.dp)
+                        modifier = Modifier.pressPop3D(shape = CircleShape)
                     ) {
                         Icon(
                             imageVector = if (note.isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
                             contentDescription = "Favorite Note",
                             tint = if (note.isFavorite) Color.Red else MaterialTheme.colorScheme.outline,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                 }
@@ -176,8 +184,11 @@ fun NoteCard(
                     note.tags.take(3).forEach { tag ->
                         SuggestionChip(
                             onClick = {},
+                            elevation = SuggestionChipDefaults.suggestionChipElevation(elevation = 0.dp, pressedElevation = 0.dp),
                             label = { Text(text = tag.name, style = MaterialTheme.typography.labelSmall) },
-                            modifier = Modifier.padding(end = 4.dp)
+                            modifier = Modifier
+                                .padding(end = 4.dp)
+                                .pressPop3D(shape = RoundedCornerShape(8.dp))
                         )
                     }
                 }

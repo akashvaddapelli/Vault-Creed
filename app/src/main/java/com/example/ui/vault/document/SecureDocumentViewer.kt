@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
 import android.view.WindowManager
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
@@ -44,6 +46,8 @@ import com.example.data.storage.model.AuditLogSeverity
 import com.example.security.EnforceSecureWindowFlag
 import com.example.security.SessionManager
 import com.example.security.refreshVaultSessionOnInteraction
+import com.example.ui.theme.SoftDivider
+import com.example.ui.theme.pressPop3D
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -152,7 +156,9 @@ fun SecureDocumentViewer(
                     navigationIcon = {
                         IconButton(
                             onClick = onClose,
-                            modifier = Modifier.testTag("close_document_viewer_button")
+                            modifier = Modifier
+                                .pressPop3D(shape = CircleShape)
+                                .testTag("close_document_viewer_button")
                         ) {
                             Icon(imageVector = Icons.Default.Close, contentDescription = "Close Viewer")
                         }
@@ -160,13 +166,15 @@ fun SecureDocumentViewer(
                     actions = {
                         IconButton(
                             onClick = onExportRequested,
-                            modifier = Modifier.testTag("export_document_button")
+                            modifier = Modifier
+                                .pressPop3D(shape = CircleShape)
+                                .testTag("export_document_button")
                         ) {
                             Icon(imageVector = Icons.Default.Share, contentDescription = "Secure Export")
                         }
                     },
                     colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.surface
+                        containerColor = MaterialTheme.colorScheme.background
                     )
                 )
 
@@ -210,7 +218,12 @@ fun SecureDocumentViewer(
                                     textAlign = TextAlign.Center
                                 )
                                 Spacer(modifier = Modifier.height(16.dp))
-                                Button(onClick = onClose) {
+                                Button(
+                                    onClick = onClose,
+                                    shape = RoundedCornerShape(14.dp),
+                                    elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp, pressedElevation = 0.dp),
+                                    modifier = Modifier.pressPop3D(shape = RoundedCornerShape(14.dp))
+                                ) {
                                     Text("Close Viewer")
                                 }
                             }
@@ -257,6 +270,7 @@ private fun DocumentContentRenderer(
                 Surface(
                     color = MaterialTheme.colorScheme.tertiaryContainer,
                     shape = RoundedCornerShape(8.dp),
+                    border = BorderStroke(1.dp, SoftDivider),
                     modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)
                 ) {
                     Row(
@@ -422,8 +436,9 @@ private fun PdfRendererView(bytes: ByteArray) {
 
             // Interactive Bottom Navigation & Zoom Bar
             Surface(
-                color = MaterialTheme.colorScheme.surfaceVariant,
-                tonalElevation = 4.dp,
+                color = MaterialTheme.colorScheme.surface,
+                tonalElevation = 0.dp,
+                border = BorderStroke(1.dp, SoftDivider),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
@@ -436,7 +451,8 @@ private fun PdfRendererView(bytes: ByteArray) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         IconButton(
                             onClick = { if (currentPage > 0) currentPage-- },
-                            enabled = currentPage > 0
+                            enabled = currentPage > 0,
+                            modifier = Modifier.pressPop3D(shape = CircleShape, enabled = currentPage > 0)
                         ) {
                             Icon(imageVector = Icons.Default.ChevronLeft, contentDescription = "Previous Page")
                         }
@@ -444,8 +460,12 @@ private fun PdfRendererView(bytes: ByteArray) {
                         Surface(
                             onClick = { showJumpDialog = true },
                             shape = RoundedCornerShape(8.dp),
-                            color = MaterialTheme.colorScheme.surface,
-                            modifier = Modifier.padding(horizontal = 4.dp)
+                            color = MaterialTheme.colorScheme.background,
+                            border = BorderStroke(1.dp, SoftDivider),
+                            modifier = Modifier
+                                .padding(horizontal = 4.dp)
+                                .minimumInteractiveComponentSize()
+                                .pressPop3D(shape = RoundedCornerShape(8.dp))
                         ) {
                             Text(
                                 text = "Page ${currentPage + 1} of ${pageBitmaps.size}",
@@ -456,17 +476,21 @@ private fun PdfRendererView(bytes: ByteArray) {
 
                         IconButton(
                             onClick = { if (currentPage < pageBitmaps.size - 1) currentPage++ },
-                            enabled = currentPage < pageBitmaps.size - 1
+                            enabled = currentPage < pageBitmaps.size - 1,
+                            modifier = Modifier.pressPop3D(shape = CircleShape, enabled = currentPage < pageBitmaps.size - 1)
                         ) {
                             Icon(imageVector = Icons.Default.ChevronRight, contentDescription = "Next Page")
                         }
                     }
 
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = {
-                            scale = (scale - 0.5f).coerceAtLeast(1f)
-                            if (scale == 1f) { offsetX = 0f; offsetY = 0f }
-                        }) {
+                        IconButton(
+                            onClick = {
+                                scale = (scale - 0.5f).coerceAtLeast(1f)
+                                if (scale == 1f) { offsetX = 0f; offsetY = 0f }
+                            },
+                            modifier = Modifier.pressPop3D(shape = CircleShape)
+                        ) {
                             Icon(imageVector = Icons.Default.ZoomOut, contentDescription = "Zoom Out")
                         }
                         Text(
@@ -474,14 +498,20 @@ private fun PdfRendererView(bytes: ByteArray) {
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        IconButton(onClick = { scale = (scale + 0.5f).coerceAtMost(4f) }) {
+                        IconButton(
+                            onClick = { scale = (scale + 0.5f).coerceAtMost(4f) },
+                            modifier = Modifier.pressPop3D(shape = CircleShape)
+                        ) {
                             Icon(imageVector = Icons.Default.ZoomIn, contentDescription = "Zoom In")
                         }
-                        IconButton(onClick = {
-                            scale = 1f
-                            offsetX = 0f
-                            offsetY = 0f
-                        }) {
+                        IconButton(
+                            onClick = {
+                                scale = 1f
+                                offsetX = 0f
+                                offsetY = 0f
+                            },
+                            modifier = Modifier.pressPop3D(shape = CircleShape)
+                        ) {
                             Icon(imageVector = Icons.Default.RestartAlt, contentDescription = "Reset Zoom")
                         }
                     }
@@ -495,6 +525,8 @@ private fun PdfRendererView(bytes: ByteArray) {
         var pageInput by remember { mutableStateOf((currentPage + 1).toString()) }
         AlertDialog(
             onDismissRequest = { showJumpDialog = false },
+            containerColor = MaterialTheme.colorScheme.background,
+            tonalElevation = 0.dp,
             properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
             title = { Text("Jump to Page") },
             text = {
@@ -514,13 +546,17 @@ private fun PdfRendererView(bytes: ByteArray) {
                             currentPage = target - 1
                         }
                         showJumpDialog = false
-                    }
+                    },
+                    modifier = Modifier.pressPop3D(shape = RoundedCornerShape(12.dp))
                 ) {
                     Text("Go")
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showJumpDialog = false }) {
+                TextButton(
+                    onClick = { showJumpDialog = false },
+                    modifier = Modifier.pressPop3D(shape = RoundedCornerShape(12.dp))
+                ) {
                     Text("Cancel")
                 }
             }
@@ -636,7 +672,9 @@ private fun ArchiveInfoView(
 
         // Archive Overview Card
         Card(
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+            border = BorderStroke(1.dp, SoftDivider),
             shape = RoundedCornerShape(12.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
@@ -661,8 +699,9 @@ private fun ArchiveInfoView(
 
         // Entry Tree List
         Surface(
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f),
+            color = MaterialTheme.colorScheme.surface,
             shape = RoundedCornerShape(12.dp),
+            border = BorderStroke(1.dp, SoftDivider),
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
@@ -720,7 +759,11 @@ private fun ArchiveInfoView(
 
         Button(
             onClick = onExportRequested,
-            modifier = Modifier.fillMaxWidth()
+            shape = RoundedCornerShape(14.dp),
+            elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp, pressedElevation = 0.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .pressPop3D(shape = RoundedCornerShape(14.dp))
         ) {
             Icon(imageVector = Icons.Default.Share, contentDescription = null)
             Spacer(modifier = Modifier.width(8.dp))
@@ -827,7 +870,9 @@ private fun ApkInfoView(
 
         Card(
             shape = RoundedCornerShape(12.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
+            elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+            border = BorderStroke(1.dp, SoftDivider),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.padding(16.dp)) {
@@ -846,8 +891,9 @@ private fun ApkInfoView(
         if (apkDetails != null && apkDetails.permissions.isNotEmpty()) {
             Spacer(modifier = Modifier.height(12.dp))
             Surface(
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f),
+                color = MaterialTheme.colorScheme.surface,
                 shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, SoftDivider),
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
@@ -879,7 +925,11 @@ private fun ApkInfoView(
 
         Button(
             onClick = onExportRequested,
-            modifier = Modifier.fillMaxWidth()
+            shape = RoundedCornerShape(14.dp),
+            elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp, pressedElevation = 0.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .pressPop3D(shape = RoundedCornerShape(14.dp))
         ) {
             Icon(imageVector = Icons.Default.Share, contentDescription = null)
             Spacer(modifier = Modifier.width(8.dp))
@@ -940,7 +990,9 @@ private fun MetadataCardRenderer(
 
         Card(
             shape = RoundedCornerShape(12.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
+            elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+            border = BorderStroke(1.dp, SoftDivider),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.padding(16.dp)) {
@@ -960,8 +1012,11 @@ private fun MetadataCardRenderer(
 
         Button(
             onClick = onExportRequested,
+            shape = RoundedCornerShape(14.dp),
+            elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp, pressedElevation = 0.dp),
             modifier = Modifier
                 .fillMaxWidth()
+                .pressPop3D(shape = RoundedCornerShape(14.dp))
                 .testTag("document_export_open_button"),
             colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
         ) {

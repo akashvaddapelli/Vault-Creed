@@ -1,5 +1,7 @@
 package com.example.ui.dashboard
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -20,6 +22,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.ui.theme.SoftDivider
+import com.example.ui.theme.pressPop3D
 
 data class DashboardItem(
     val title: String,
@@ -82,27 +86,30 @@ fun DashboardScreen(
                         Icon(
                             imageVector = Icons.Default.Shield,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
+                            tint = com.example.ui.theme.GoldSecurity,
                             modifier = Modifier.size(24.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "Android Helper",
+                            text = "Vault Creed",
                             style = MaterialTheme.typography.titleLarge.copy(
                                 fontWeight = FontWeight.Bold
-                            )
+                            ),
+                            color = com.example.ui.theme.MaroonBrand
                         )
                     }
                 },
                 actions = {
                     IconButton(
                         onClick = onLockClicked,
-                        modifier = Modifier.testTag("lock_dashboard_button")
+                        modifier = Modifier
+                            .pressPop3D(shape = CircleShape)
+                            .testTag("lock_dashboard_button")
                     ) {
                         Icon(
                             imageVector = Icons.Default.Lock,
                             contentDescription = "Lock Vault",
-                            tint = MaterialTheme.colorScheme.primary
+                            tint = com.example.ui.theme.GoldSecurity
                         )
                     }
                 }
@@ -119,7 +126,8 @@ fun DashboardScreen(
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
+                border = BorderStroke(1.dp, SoftDivider),
+                color = com.example.ui.theme.SoftYellowHighlight.copy(alpha = 0.5f)
             ) {
                 Row(
                     modifier = Modifier.padding(20.dp),
@@ -129,13 +137,13 @@ fun DashboardScreen(
                         modifier = Modifier
                             .size(48.dp)
                             .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primary),
+                            .background(com.example.ui.theme.GoldSecurity),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Default.CheckCircle,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onPrimary,
+                            tint = com.example.ui.theme.LuxuryWhite,
                             modifier = Modifier.size(28.dp)
                         )
                     }
@@ -174,7 +182,8 @@ fun DashboardScreen(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 items(dashboardItems) { item ->
-                    ElevatedCard(
+                    val interactionSource = remember { MutableInteractionSource() }
+                    Card(
                         onClick = {
                             when (item.title) {
                                 "Vault" -> onOpenVault()
@@ -185,9 +194,15 @@ fun DashboardScreen(
                                 "Audit Logs" -> onOpenAuditCenter()
                             }
                         },
+                        interactionSource = interactionSource,
+                        shape = RoundedCornerShape(20.dp),
+                        border = BorderStroke(1.dp, SoftDivider),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp, pressedElevation = 0.dp),
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(110.dp)
+                            .pressPop3D(interactionSource = interactionSource, shape = RoundedCornerShape(20.dp))
                             .testTag(item.testTag)
                     ) {
                         Column(
@@ -220,14 +235,20 @@ fun DashboardScreen(
                 }
 
                 item(span = { GridItemSpan(2) }) {
-                    ElevatedCard(
+                    val aiInteractionSource = remember { MutableInteractionSource() }
+                    Card(
                         onClick = onOpenAiAssistant,
-                        colors = CardDefaults.elevatedCardColors(
+                        interactionSource = aiInteractionSource,
+                        shape = RoundedCornerShape(20.dp),
+                        border = BorderStroke(1.dp, SoftDivider),
+                        colors = CardDefaults.cardColors(
                             containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
                         ),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp, pressedElevation = 0.dp),
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 84.dp)
+                            .pressPop3D(interactionSource = aiInteractionSource, shape = RoundedCornerShape(20.dp))
                             .testTag("dashboard_ai_assistant_card")
                     ) {
                         Row(

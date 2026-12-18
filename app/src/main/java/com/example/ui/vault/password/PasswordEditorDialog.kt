@@ -1,6 +1,7 @@
 package com.example.ui.vault.password
 
 import androidx.compose.animation.*
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -40,6 +41,8 @@ import com.example.data.vault.password.PasswordStrengthLevel
 import com.example.data.vault.password.WebsiteUrlValidator
 import com.example.security.SessionManager
 import com.example.security.refreshVaultSessionOnInteraction
+import com.example.ui.theme.SoftDivider
+import com.example.ui.theme.pressPop3D
 
 /**
  * Material 3 Password Editor & Generator Dialog.
@@ -134,8 +137,9 @@ fun PasswordEditorDialog(
                     securityPreferences.sessionTimeoutSeconds
                 }
                 .testTag("password_editor_dialog"),
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 8.dp
+            color = MaterialTheme.colorScheme.background,
+            tonalElevation = 0.dp,
+            border = BorderStroke(1.dp, SoftDivider)
         ) {
             Scaffold(
                 topBar = {
@@ -149,7 +153,9 @@ fun PasswordEditorDialog(
                         navigationIcon = {
                             IconButton(
                                 onClick = onDismiss,
-                                modifier = Modifier.testTag("editor_close_button")
+                                modifier = Modifier
+                                    .pressPop3D(shape = CircleShape)
+                                    .testTag("editor_close_button")
                             ) {
                                 Icon(imageVector = Icons.Default.Close, contentDescription = "Cancel")
                             }
@@ -195,7 +201,10 @@ fun PasswordEditorDialog(
                                     )
                                 },
                                 shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.testTag("editor_save_button")
+                                elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp, pressedElevation = 0.dp),
+                                modifier = Modifier
+                                    .pressPop3D(shape = RoundedCornerShape(12.dp))
+                                    .testTag("editor_save_button")
                             ) {
                                 Icon(imageVector = Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
@@ -321,7 +330,10 @@ fun PasswordEditorDialog(
                         leadingIcon = { Icon(imageVector = Icons.Default.Lock, contentDescription = null) },
                         trailingIcon = {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                IconButton(onClick = { isPasswordVisible = !isPasswordVisible }) {
+                                IconButton(
+                                    onClick = { isPasswordVisible = !isPasswordVisible },
+                                    modifier = Modifier.pressPop3D(shape = CircleShape)
+                                ) {
                                     Icon(
                                         imageVector = if (isPasswordVisible) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
                                         contentDescription = "Toggle Visibility"
@@ -329,7 +341,9 @@ fun PasswordEditorDialog(
                                 }
                                 IconButton(
                                     onClick = { isGeneratorExpanded = !isGeneratorExpanded },
-                                    modifier = Modifier.testTag("editor_generator_toggle")
+                                    modifier = Modifier
+                                        .pressPop3D(shape = CircleShape)
+                                        .testTag("editor_generator_toggle")
                                 ) {
                                     Icon(
                                         imageVector = Icons.Outlined.AutoFixHigh,
@@ -396,7 +410,10 @@ fun PasswordEditorDialog(
                         visualTransformation = if (isConfirmPasswordVisible) VisualTransformation.None else PasswordVisualTransformation(),
                         leadingIcon = { Icon(imageVector = Icons.Default.LockReset, contentDescription = null) },
                         trailingIcon = {
-                            IconButton(onClick = { isConfirmPasswordVisible = !isConfirmPasswordVisible }) {
+                            IconButton(
+                                onClick = { isConfirmPasswordVisible = !isConfirmPasswordVisible },
+                                modifier = Modifier.pressPop3D(shape = CircleShape)
+                            ) {
                                 Icon(
                                     imageVector = if (isConfirmPasswordVisible) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
                                     contentDescription = "Toggle Visibility"
@@ -455,7 +472,9 @@ fun PasswordEditorDialog(
                                             confirmPassword = generated
                                             isPasswordVisible = true
                                         },
-                                        modifier = Modifier.testTag("generate_action_button")
+                                        modifier = Modifier
+                                            .pressPop3D(shape = RoundedCornerShape(12.dp))
+                                            .testTag("generate_action_button")
                                     ) {
                                         Text("Generate Now")
                                     }
@@ -534,6 +553,15 @@ fun PasswordEditorDialog(
                                         if (isColSelected) updated.remove(col) else updated.add(col)
                                         selectedCollections = updated
                                     },
+                                    elevation = FilterChipDefaults.filterChipElevation(
+                                        elevation = 0.dp,
+                                        pressedElevation = 0.dp,
+                                        focusedElevation = 0.dp,
+                                        hoveredElevation = 0.dp,
+                                        draggedElevation = 0.dp,
+                                        disabledElevation = 0.dp
+                                    ),
+                                    modifier = Modifier.pressPop3D(shape = RoundedCornerShape(12.dp)),
                                     label = { Text(col, style = MaterialTheme.typography.labelSmall) }
                                 )
                             }

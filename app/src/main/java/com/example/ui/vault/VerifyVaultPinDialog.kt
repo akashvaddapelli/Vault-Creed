@@ -13,8 +13,10 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
+import androidx.compose.foundation.shape.RoundedCornerShape
 import com.example.data.SecurityPreferences
 import com.example.domain.PinValidator
+import com.example.ui.theme.pressPop3D
 
 @Composable
 fun VerifyVaultPinDialog(
@@ -30,6 +32,8 @@ fun VerifyVaultPinDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.background,
+        tonalElevation = 0.dp,
         properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
         title = { Text(title, fontWeight = FontWeight.Bold) },
         text = {
@@ -64,7 +68,10 @@ fun VerifyVaultPinDialog(
         },
         confirmButton = {
             Button(
-                modifier = Modifier.testTag("verify_pin_confirm_button"),
+                elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp, pressedElevation = 0.dp),
+                modifier = Modifier
+                    .pressPop3D(shape = RoundedCornerShape(14.dp))
+                    .testTag("verify_pin_confirm_button"),
                 onClick = {
                     if (securityPreferences.isLockedOut()) {
                         pinError = "Temporary lockout active. Try again later."
@@ -89,7 +96,9 @@ fun VerifyVaultPinDialog(
         },
         dismissButton = {
             TextButton(
-                modifier = Modifier.testTag("verify_pin_cancel_button"),
+                modifier = Modifier
+                    .pressPop3D(shape = RoundedCornerShape(14.dp))
+                    .testTag("verify_pin_cancel_button"),
                 onClick = onDismiss
             ) {
                 Text("Cancel")

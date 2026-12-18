@@ -63,7 +63,7 @@ class EmailImportServiceImpl(
             if (saveResult.isSuccess) {
                 auditLogService?.logEvent(
                     eventType = AuditEventType.EMAIL_CREATED,
-                    description = "Created secure email record for: ${contentPayload.emailAddress}",
+                    description = "Created secure email record: $displayName",
                     severity = AuditLogSeverity.INFO
                 )
             }

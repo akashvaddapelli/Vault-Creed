@@ -13,6 +13,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.viewModelScope
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.SecurityPreferences
@@ -52,6 +53,7 @@ import com.example.ui.vault.email.EmailVaultViewModel
 import com.example.ui.vault.note.NotesVaultViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -102,6 +104,7 @@ class NoteVersionAndAttachmentTest {
     private val testDispatcher = UnconfinedTestDispatcher()
     private val tempFiles = mutableListOf<File>()
     private val storesToClear = mutableListOf<ViewModelStore>()
+    private val trackedViewModelJobs = mutableListOf<Job>()
 
     private inline fun <reified T : ViewModel> trackVm(crossinline creator: () -> T): T {
         val store = ViewModelStore()
@@ -110,7 +113,9 @@ class NoteVersionAndAttachmentTest {
             @Suppress("UNCHECKED_CAST")
             override fun <M : ViewModel> create(modelClass: Class<M>): M = creator() as M
         }
-        return ViewModelProvider(store, factory)[T::class.java]
+        return ViewModelProvider(store, factory)[T::class.java].also { vm ->
+            vm.viewModelScope.coroutineContext[Job]?.let { trackedViewModelJobs.add(it) }
+        }
     }
 
     private class InMemorySharedPreferences : SharedPreferences {
@@ -241,6 +246,13 @@ class NoteVersionAndAttachmentTest {
         try {
             storesToClear.forEach { it.clear() }
             storesToClear.clear()
+            val jobs = trackedViewModelJobs.toList()
+            trackedViewModelJobs.clear()
+            runBlocking {
+                withTimeout(5_000L) {
+                    jobs.forEach { it.join() }
+                }
+            }
             tempFiles.forEach { it.delete() }
             tempFiles.clear()
             if (::sessionManager.isInitialized) {
@@ -552,7 +564,9 @@ class NoteVersionAndAttachmentTest {
                 integrityService = integrityService,
                 auditLogService = auditLogService,
                 sessionManager = sessionManager,
-                securityPreferences = securityPreferences
+                securityPreferences = securityPreferences,
+                ioDispatcher = testDispatcher,
+                defaultDispatcher = testDispatcher
             )
         }
         emailVm.selectEmail(createdEmail.id)
@@ -868,7 +882,9 @@ class NoteVersionAndAttachmentTest {
                 integrityService = integrityService,
                 auditLogService = auditLogService,
                 sessionManager = sessionManager,
-                securityPreferences = securityPreferences
+                securityPreferences = securityPreferences,
+                ioDispatcher = testDispatcher,
+                defaultDispatcher = testDispatcher
             )
         }
         emailVm.selectEmail(emailId)

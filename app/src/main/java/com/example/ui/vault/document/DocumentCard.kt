@@ -1,9 +1,14 @@
 package com.example.ui.vault.document
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import com.example.ui.theme.SoftDivider
+import com.example.ui.theme.pressPop3D
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
@@ -65,11 +70,16 @@ fun DocumentCard(
 
     var isMenuExpanded by remember { mutableStateOf(false) }
 
+    val interactionSource = remember { MutableInteractionSource() }
+
     Card(
         modifier = modifier
             .fillMaxWidth()
+            .pressPop3D(interactionSource = interactionSource, shape = RoundedCornerShape(12.dp))
             .testTag("document_card_${item.id}")
             .combinedClickable(
+                interactionSource = interactionSource,
+                indication = null,
                 onClick = {
                     if (isSelectionMode) {
                         onSelectionToggled(item)
@@ -80,16 +90,20 @@ fun DocumentCard(
                 onLongClick = { onLongClicked(item) }
             ),
         shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(
+            if (isSelected) 2.dp else 1.dp,
+            if (isSelected) MaterialTheme.colorScheme.primary else SoftDivider
+        ),
         colors = CardDefaults.cardColors(
             containerColor = if (isSelected) {
                 MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
             } else if (item.isPinned) {
                 MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.15f)
             } else {
-                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+                MaterialTheme.colorScheme.surface
             }
         ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp, pressedElevation = 0.dp)
     ) {
         Column(
             modifier = Modifier
@@ -247,7 +261,9 @@ fun DocumentCard(
                 // Favorite Button
                 IconButton(
                     onClick = { onFavoriteToggled(payload) },
-                    modifier = Modifier.testTag("document_favorite_button_${item.id}")
+                    modifier = Modifier
+                        .pressPop3D(shape = CircleShape)
+                        .testTag("document_favorite_button_${item.id}")
                 ) {
                     Icon(
                         imageVector = if (item.isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
@@ -260,7 +276,9 @@ fun DocumentCard(
                 Box {
                     IconButton(
                         onClick = { isMenuExpanded = true },
-                        modifier = Modifier.testTag("document_menu_button_${item.id}")
+                        modifier = Modifier
+                            .pressPop3D(shape = CircleShape)
+                            .testTag("document_menu_button_${item.id}")
                     ) {
                         Icon(imageVector = Icons.Default.MoreVert, contentDescription = "More Options")
                     }

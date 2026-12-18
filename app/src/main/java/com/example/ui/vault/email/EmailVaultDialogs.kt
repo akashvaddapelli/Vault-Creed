@@ -3,6 +3,7 @@ package com.example.ui.vault.email
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -41,6 +42,8 @@ import com.example.data.vault.email.model.SecurityQuestionAnswer
 import com.example.security.EnforceSecureWindowFlag
 import com.example.security.SessionManager
 import com.example.security.refreshVaultSessionOnInteraction
+import com.example.ui.theme.SoftDivider
+import com.example.ui.theme.pressPop3D
 
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 
@@ -111,7 +114,10 @@ fun AddEditEmailDialog(
                     TopAppBar(
                         title = { Text(if (emailItem == null) "New Email Vault Entry" else "Edit Account Credentials") },
                         navigationIcon = {
-                            IconButton(onClick = onDismiss) {
+                            IconButton(
+                                onClick = onDismiss,
+                                modifier = Modifier.pressPop3D(shape = CircleShape)
+                            ) {
                                 Icon(Icons.Default.Close, contentDescription = "Cancel")
                             }
                         },
@@ -134,7 +140,11 @@ fun AddEditEmailDialog(
                                     )
                                     onDismiss()
                                 },
-                                enabled = displayName.isNotBlank() && emailAddress.isNotBlank()
+                                enabled = displayName.isNotBlank() && emailAddress.isNotBlank(),
+                                modifier = Modifier.pressPop3D(
+                                    shape = RoundedCornerShape(12.dp),
+                                    enabled = displayName.isNotBlank() && emailAddress.isNotBlank()
+                                )
                             ) {
                                 Text("Save", fontWeight = FontWeight.Bold)
                             }
@@ -182,7 +192,10 @@ fun AddEditEmailDialog(
                             readOnly = true,
                             label = { Text("Email Provider") },
                             trailingIcon = {
-                                IconButton(onClick = { showProviderDropdown = true }) {
+                                IconButton(
+                                    onClick = { showProviderDropdown = true },
+                                    modifier = Modifier.pressPop3D(shape = CircleShape)
+                                ) {
                                     Icon(Icons.Default.ArrowDropDown, contentDescription = null)
                                 }
                             },
@@ -235,7 +248,9 @@ fun AddEditEmailDialog(
                     // Backup Codes List Builder
                     Card(
                         modifier = Modifier.fillMaxWidth(),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+                        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+                        border = BorderStroke(1.dp, SoftDivider),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                     ) {
                         Column(modifier = Modifier.padding(12.dp)) {
                             Text("Backup Codes / Recovery Keys", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
@@ -260,7 +275,10 @@ fun AddEditEmailDialog(
                                             backupCodes.add(newCode.trim())
                                             newCode = ""
                                         }
-                                    }
+                                    },
+                                    shape = RoundedCornerShape(14.dp),
+                                    elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp, pressedElevation = 0.dp),
+                                    modifier = Modifier.pressPop3D(shape = RoundedCornerShape(14.dp))
                                 ) {
                                     Icon(Icons.Default.Add, contentDescription = "Add Code")
                                 }
@@ -276,7 +294,16 @@ fun AddEditEmailDialog(
                                         selected = true,
                                         onClick = { backupCodes.removeAt(idx) },
                                         label = { Text(code) },
-                                        trailingIcon = { Icon(Icons.Default.Cancel, contentDescription = "Delete", modifier = Modifier.size(12.dp)) }
+                                        trailingIcon = { Icon(Icons.Default.Cancel, contentDescription = "Delete", modifier = Modifier.size(12.dp)) },
+                                        elevation = InputChipDefaults.inputChipElevation(
+                                            elevation = 0.dp,
+                                            pressedElevation = 0.dp,
+                                            focusedElevation = 0.dp,
+                                            hoveredElevation = 0.dp,
+                                            draggedElevation = 0.dp,
+                                            disabledElevation = 0.dp
+                                        ),
+                                        modifier = Modifier.pressPop3D(shape = RoundedCornerShape(10.dp))
                                     )
                                 }
                             }
@@ -286,7 +313,9 @@ fun AddEditEmailDialog(
                     // Security Questions List Builder
                     Card(
                         modifier = Modifier.fillMaxWidth(),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+                        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+                        border = BorderStroke(1.dp, SoftDivider),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                     ) {
                         Column(modifier = Modifier.padding(12.dp)) {
                             Text("Security Questions & Answers", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
@@ -314,7 +343,11 @@ fun AddEditEmailDialog(
                                             newAnswer = ""
                                         }
                                     },
-                                    modifier = Modifier.align(Alignment.End)
+                                    shape = RoundedCornerShape(14.dp),
+                                    elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp, pressedElevation = 0.dp),
+                                    modifier = Modifier
+                                        .align(Alignment.End)
+                                        .pressPop3D(shape = RoundedCornerShape(14.dp))
                                 ) {
                                     Text("Add Question")
                                 }
@@ -331,7 +364,10 @@ fun AddEditEmailDialog(
                                             Text(qa.question, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodySmall)
                                             Text(qa.answer, style = MaterialTheme.typography.bodySmall)
                                         }
-                                        IconButton(onClick = { securityQuestions.remove(qa) }) {
+                                        IconButton(
+                                            onClick = { securityQuestions.remove(qa) },
+                                            modifier = Modifier.pressPop3D(shape = CircleShape)
+                                        ) {
                                             Icon(Icons.Default.Delete, contentDescription = "Delete")
                                         }
                                     }
@@ -420,12 +456,18 @@ fun ViewEmailCredentialsDialog(
                     TopAppBar(
                         title = { Text(emailItem.title) },
                         navigationIcon = {
-                            IconButton(onClick = onDismiss) {
+                            IconButton(
+                                onClick = onDismiss,
+                                modifier = Modifier.pressPop3D(shape = CircleShape)
+                            ) {
                                 Icon(Icons.Default.Close, contentDescription = "Close")
                             }
                         },
                         actions = {
-                            IconButton(onClick = { showSensitiveData = !showSensitiveData }) {
+                            IconButton(
+                                onClick = { showSensitiveData = !showSensitiveData },
+                                modifier = Modifier.pressPop3D(shape = CircleShape)
+                            ) {
                                 Icon(
                                     imageVector = if (showSensitiveData) Icons.Default.VisibilityOff else Icons.Default.Visibility,
                                     contentDescription = "Toggle Visibility"
@@ -451,7 +493,9 @@ fun ViewEmailCredentialsDialog(
                         // Header Profile Display
                         Card(
                             modifier = Modifier.fillMaxWidth(),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.3f))
+                            elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+                            border = BorderStroke(1.dp, SoftDivider),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                         ) {
                             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
@@ -502,7 +546,8 @@ fun ViewEmailCredentialsDialog(
                             ) {
                                 items(payload.backupCodes) { code ->
                                     Surface(
-                                        color = MaterialTheme.colorScheme.surfaceVariant,
+                                        color = MaterialTheme.colorScheme.surface,
+                                        border = BorderStroke(1.dp, SoftDivider),
                                         shape = RoundedCornerShape(8.dp)
                                     ) {
                                         Text(
@@ -523,7 +568,12 @@ fun ViewEmailCredentialsDialog(
                         } else {
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 payload.securityQuestions.forEach { qa ->
-                                    Card(modifier = Modifier.fillMaxWidth()) {
+                                    Card(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+                                        border = BorderStroke(1.dp, SoftDivider),
+                                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                                    ) {
                                         Column(modifier = Modifier.padding(12.dp)) {
                                             Text(qa.question, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium)
                                             Spacer(modifier = Modifier.height(4.dp))
@@ -545,7 +595,12 @@ fun ViewEmailCredentialsDialog(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text("Encrypted Attachments", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                            Button(onClick = { filePicker.launch("*/*") }) {
+                            Button(
+                                onClick = { filePicker.launch("*/*") },
+                                shape = RoundedCornerShape(14.dp),
+                                elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp, pressedElevation = 0.dp),
+                                modifier = Modifier.pressPop3D(shape = RoundedCornerShape(14.dp))
+                            ) {
                                 Icon(Icons.Default.Add, contentDescription = "Add Attachment")
                             }
                         }
@@ -557,6 +612,7 @@ fun ViewEmailCredentialsDialog(
                                 payload.attachments.forEach { attach ->
                                     ListItem(
                                         modifier = Modifier
+                                            .pressPop3D(shape = RoundedCornerShape(12.dp))
                                             .clickable { onOpenAttachment(attach) }
                                             .testTag("attachment_item_${attach.id}"),
                                         headlineContent = { Text(attach.filename) },
@@ -566,13 +622,17 @@ fun ViewEmailCredentialsDialog(
                                             Row {
                                                 IconButton(
                                                     onClick = { onOpenAttachment(attach) },
-                                                    modifier = Modifier.testTag("open_attachment_${attach.id}")
+                                                    modifier = Modifier
+                                                        .pressPop3D(shape = CircleShape)
+                                                        .testTag("open_attachment_${attach.id}")
                                                 ) {
                                                     Icon(Icons.Default.OpenInNew, contentDescription = "Open")
                                                 }
                                                 IconButton(
                                                     onClick = { onDeleteAttachment(attach.id) },
-                                                    modifier = Modifier.testTag("delete_attachment_${attach.id}")
+                                                    modifier = Modifier
+                                                        .pressPop3D(shape = CircleShape)
+                                                        .testTag("delete_attachment_${attach.id}")
                                                 ) {
                                                     Icon(Icons.Default.Delete, contentDescription = "Delete", tint = Color.Red)
                                                 }
@@ -587,7 +647,8 @@ fun ViewEmailCredentialsDialog(
                         if (payload.notes.isNotBlank()) {
                             Text("Notes & Rules", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                             Surface(
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, SoftDivider),
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
@@ -612,6 +673,8 @@ fun EmailStatisticsDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.background,
+        tonalElevation = 0.dp,
         properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
         title = { Text("Email Credentials Statistics") },
         text = {
@@ -673,7 +736,10 @@ fun EmailStatisticsDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.pressPop3D(shape = RoundedCornerShape(12.dp))
+            ) {
                 Text("Close")
             }
         }
@@ -689,6 +755,8 @@ fun EmailDeleteConfirmationDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.background,
+        tonalElevation = 0.dp,
         properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
         title = { Text(if (isPermanent) "Delete Credentials Permanently" else "Move to Recently deleted") },
         text = {
@@ -706,15 +774,21 @@ fun EmailDeleteConfirmationDialog(
                     onConfirm()
                     onDismiss()
                 },
+                shape = RoundedCornerShape(14.dp),
+                elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp, pressedElevation = 0.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = if (isPermanent) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
-                )
+                ),
+                modifier = Modifier.pressPop3D(shape = RoundedCornerShape(14.dp))
             ) {
                 Text(if (isPermanent) "Delete" else "Move")
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.pressPop3D(shape = RoundedCornerShape(12.dp))
+            ) {
                 Text("Cancel")
             }
         }

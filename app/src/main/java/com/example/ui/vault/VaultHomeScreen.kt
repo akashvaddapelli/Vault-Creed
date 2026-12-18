@@ -1,6 +1,8 @@
 package com.example.ui.vault
 
 import androidx.compose.animation.*
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -11,6 +13,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import com.example.ui.theme.SoftDivider
+import com.example.ui.theme.pressPop3D
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -152,13 +156,19 @@ fun VaultHomeScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     importCategories.forEach { category ->
+                        val itemInteractionSource = remember { MutableInteractionSource() }
                         OutlinedCard(
                             onClick = {
                                 showImportPicker = false
                                 (onImportCategorySelected ?: onCategorySelected)(category.type)
                             },
+                            interactionSource = itemInteractionSource,
+                            border = BorderStroke(1.dp, SoftDivider),
+                            colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            elevation = CardDefaults.cardElevation(defaultElevation = 0.dp, pressedElevation = 0.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .pressPop3D(interactionSource = itemInteractionSource, shape = RoundedCornerShape(12.dp))
                                 .testTag("import_picker_${category.type.name.lowercase()}")
                         ) {
                             Row(
@@ -210,27 +220,30 @@ fun VaultHomeScreen(
                         Icon(
                             imageVector = Icons.Default.Lock,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
+                            tint = com.example.ui.theme.GoldSecurity,
                             modifier = Modifier.size(24.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "Encrypted Vault",
+                            text = "Vault Creed",
                             style = MaterialTheme.typography.titleLarge.copy(
                                 fontWeight = FontWeight.Bold
-                            )
+                            ),
+                            color = com.example.ui.theme.MaroonBrand
                         )
                     }
                 },
                 actions = {
                     IconButton(
                         onClick = onLockVault,
-                        modifier = Modifier.testTag("vault_home_lock_button")
+                        modifier = Modifier
+                            .pressPop3D(shape = CircleShape)
+                            .testTag("vault_home_lock_button")
                     ) {
                         Icon(
                             imageVector = Icons.Default.Lock,
                             contentDescription = "Lock Vault",
-                            tint = MaterialTheme.colorScheme.primary
+                            tint = com.example.ui.theme.GoldSecurity
                         )
                     }
                 }
@@ -268,8 +281,9 @@ fun VaultHomeScreen(
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(20.dp),
+                border = BorderStroke(1.dp, SoftDivider),
                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                tonalElevation = 2.dp
+                tonalElevation = 0.dp
             ) {
                 Column(modifier = Modifier.padding(20.dp)) {
                     Row(
@@ -524,10 +538,17 @@ private fun VaultSummaryItemRow(
     leadingIcon: ImageVector,
     onClick: () -> Unit
 ) {
-    ElevatedCard(
+    val interactionSource = remember { MutableInteractionSource() }
+    Card(
         onClick = onClick,
+        interactionSource = interactionSource,
         shape = RoundedCornerShape(14.dp),
-        modifier = Modifier.fillMaxWidth()
+        border = BorderStroke(1.dp, SoftDivider),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp, pressedElevation = 0.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .pressPop3D(interactionSource = interactionSource, shape = RoundedCornerShape(14.dp))
     ) {
         Row(
             modifier = Modifier
@@ -583,12 +604,18 @@ private fun CategoryCard(
     item: VaultCategoryItem,
     onClick: () -> Unit
 ) {
-    ElevatedCard(
+    val interactionSource = remember { MutableInteractionSource() }
+    Card(
         onClick = onClick,
+        interactionSource = interactionSource,
         modifier = modifier
             .height(120.dp)
+            .pressPop3D(interactionSource = interactionSource, shape = RoundedCornerShape(16.dp))
             .testTag(item.testTag),
-        shape = RoundedCornerShape(16.dp)
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, SoftDivider),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp, pressedElevation = 0.dp)
     ) {
         Column(
             modifier = Modifier
@@ -601,17 +628,28 @@ private fun CategoryCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                val (tintColor, bgTint) = when (item.type) {
+                    VaultCategoryType.IMAGES -> com.example.ui.theme.CoralBadge to com.example.ui.theme.PhotoTint
+                    VaultCategoryType.VIDEOS -> com.example.ui.theme.OrangeWarning to com.example.ui.theme.VideoTint
+                    VaultCategoryType.DOCUMENTS -> com.example.ui.theme.GoldSecurity to com.example.ui.theme.DocumentTint
+                    VaultCategoryType.EMAILS -> com.example.ui.theme.LightSaffron to com.example.ui.theme.EmailTint
+                    VaultCategoryType.PASSWORDS -> com.example.ui.theme.MaroonBrand to com.example.ui.theme.PasswordTint
+                    VaultCategoryType.NOTES -> com.example.ui.theme.GoldSecurity to com.example.ui.theme.NoteTint
+                    VaultCategoryType.FAVORITES -> com.example.ui.theme.CoralBadge to com.example.ui.theme.PhotoTint
+                    VaultCategoryType.RECENT -> com.example.ui.theme.GoldSecurity to com.example.ui.theme.DocumentTint
+                    else -> com.example.ui.theme.GoldSecurity to com.example.ui.theme.CreamSurface
+                }
                 Box(
                     modifier = Modifier
                         .size(36.dp)
                         .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primaryContainer),
+                        .background(bgTint),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = item.icon,
                         contentDescription = item.title,
-                        tint = MaterialTheme.colorScheme.primary,
+                        tint = tintColor,
                         modifier = Modifier.size(20.dp)
                     )
                 }
@@ -654,10 +692,13 @@ private fun QuickActionButton(
     onClick: () -> Unit,
     testTag: String
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
     OutlinedButton(
         onClick = onClick,
+        interactionSource = interactionSource,
         modifier = modifier
             .height(44.dp)
+            .pressPop3D(interactionSource = interactionSource, shape = RoundedCornerShape(12.dp))
             .testTag(testTag),
         shape = RoundedCornerShape(12.dp),
         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)

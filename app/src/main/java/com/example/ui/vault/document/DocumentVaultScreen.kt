@@ -15,6 +15,7 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -22,6 +23,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import com.example.ui.theme.pressPop3D
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -121,10 +123,13 @@ fun DocumentVaultScreen(
                                 .fillMaxWidth()
                                 .testTag("document_search_input"),
                             trailingIcon = {
-                                IconButton(onClick = {
-                                    viewModel.setSearchQuery("")
-                                    isSearchActive = false
-                                }) {
+                                IconButton(
+                                    onClick = {
+                                        viewModel.setSearchQuery("")
+                                        isSearchActive = false
+                                    },
+                                    modifier = Modifier.pressPop3D(shape = CircleShape)
+                                ) {
                                     Icon(imageVector = Icons.Default.Close, contentDescription = "Close Search")
                                 }
                             }
@@ -148,7 +153,9 @@ fun DocumentVaultScreen(
                 navigationIcon = {
                     IconButton(
                         onClick = onBackClicked,
-                        modifier = Modifier.testTag("document_vault_back_button")
+                        modifier = Modifier
+                            .pressPop3D(shape = CircleShape)
+                            .testTag("document_vault_back_button")
                     ) {
                         Icon(imageVector = Icons.Default.ArrowBack, contentDescription = "Back to Vault Home")
                     }
@@ -157,7 +164,9 @@ fun DocumentVaultScreen(
                     if (!isSearchActive) {
                         IconButton(
                             onClick = { isSearchActive = true },
-                            modifier = Modifier.testTag("document_search_button")
+                            modifier = Modifier
+                                .pressPop3D(shape = CircleShape)
+                                .testTag("document_search_button")
                         ) {
                             Icon(imageVector = Icons.Default.Search, contentDescription = "Search Documents")
                         }
@@ -165,14 +174,18 @@ fun DocumentVaultScreen(
 
                     IconButton(
                         onClick = { viewModel.showStatisticsDialog() },
-                        modifier = Modifier.testTag("document_stats_button")
+                        modifier = Modifier
+                            .pressPop3D(shape = CircleShape)
+                            .testTag("document_stats_button")
                     ) {
                         Icon(imageVector = Icons.Default.Analytics, contentDescription = "Vault Statistics")
                     }
 
                     IconButton(
                         onClick = { viewModel.toggleGridView(!isGridView) },
-                        modifier = Modifier.testTag("document_layout_toggle")
+                        modifier = Modifier
+                            .pressPop3D(shape = CircleShape)
+                            .testTag("document_layout_toggle")
                     ) {
                         Icon(
                             imageVector = if (isGridView) Icons.Default.ViewList else Icons.Default.GridView,
@@ -183,7 +196,9 @@ fun DocumentVaultScreen(
                     Box {
                         IconButton(
                             onClick = { isSortMenuExpanded = true },
-                            modifier = Modifier.testTag("document_sort_button")
+                            modifier = Modifier
+                                .pressPop3D(shape = CircleShape)
+                                .testTag("document_sort_button")
                         ) {
                             Icon(imageVector = Icons.Default.Sort, contentDescription = "Sort Options")
                         }
@@ -214,7 +229,10 @@ fun DocumentVaultScreen(
             if (tabMode == DocumentTabMode.ACTIVE_VAULT) {
                 ExtendedFloatingActionButton(
                     onClick = { safDocumentPicker.launch(arrayOf("*/*")) },
-                    modifier = Modifier.testTag("document_import_fab"),
+                    elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 0.dp, pressedElevation = 0.dp),
+                    modifier = Modifier
+                        .pressPop3D(shape = RoundedCornerShape(16.dp))
+                        .testTag("document_import_fab"),
                     containerColor = MaterialTheme.colorScheme.primary,
                     contentColor = MaterialTheme.colorScheme.onPrimary,
                     icon = { Icon(imageVector = Icons.Default.UploadFile, contentDescription = null) },
@@ -275,31 +293,41 @@ fun DocumentVaultScreen(
                             if (tabMode == DocumentTabMode.ACTIVE_VAULT) {
                                 IconButton(
                                     onClick = { viewModel.bulkPinSelected(true) },
-                                    modifier = Modifier.testTag("document_bulk_pin_button")
+                                    modifier = Modifier
+                                        .pressPop3D(shape = CircleShape)
+                                        .testTag("document_bulk_pin_button")
                                 ) {
                                     Icon(imageVector = Icons.Default.PushPin, contentDescription = "Bulk Pin")
                                 }
                                 IconButton(
                                     onClick = { viewModel.bulkFavoriteSelected(true) },
-                                    modifier = Modifier.testTag("document_bulk_favorite_button")
+                                    modifier = Modifier
+                                        .pressPop3D(shape = CircleShape)
+                                        .testTag("document_bulk_favorite_button")
                                 ) {
                                     Icon(imageVector = Icons.Default.Favorite, contentDescription = "Bulk Favorite", tint = MaterialTheme.colorScheme.error)
                                 }
                                 IconButton(
                                     onClick = { isBulkCollectionDialogVisible = true },
-                                    modifier = Modifier.testTag("document_bulk_collection_button")
+                                    modifier = Modifier
+                                        .pressPop3D(shape = CircleShape)
+                                        .testTag("document_bulk_collection_button")
                                 ) {
                                     Icon(imageVector = Icons.Default.FolderSpecial, contentDescription = "Bulk Collection")
                                 }
                                 IconButton(
                                     onClick = { isBulkLabelDialogVisible = true },
-                                    modifier = Modifier.testTag("document_bulk_label_button")
+                                    modifier = Modifier
+                                        .pressPop3D(shape = CircleShape)
+                                        .testTag("document_bulk_label_button")
                                 ) {
                                     Icon(imageVector = Icons.Default.Label, contentDescription = "Bulk Label")
                                 }
                                 IconButton(
                                     onClick = { viewModel.requestConfirmation(DocumentConfirmationType.MOVE_TO_TRASH) },
-                                    modifier = Modifier.testTag("document_bulk_trash_button")
+                                    modifier = Modifier
+                                        .pressPop3D(shape = CircleShape)
+                                        .testTag("document_bulk_trash_button")
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.Delete,
@@ -310,7 +338,9 @@ fun DocumentVaultScreen(
                             } else {
                                 IconButton(
                                     onClick = { viewModel.requestConfirmation(DocumentConfirmationType.RESTORE) },
-                                    modifier = Modifier.testTag("document_bulk_restore_button")
+                                    modifier = Modifier
+                                        .pressPop3D(shape = CircleShape)
+                                        .testTag("document_bulk_restore_button")
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.Restore,
@@ -320,7 +350,9 @@ fun DocumentVaultScreen(
                                 }
                                 IconButton(
                                     onClick = { viewModel.requestConfirmation(DocumentConfirmationType.PERMANENT_DELETE) },
-                                    modifier = Modifier.testTag("document_bulk_purge_button")
+                                    modifier = Modifier
+                                        .pressPop3D(shape = CircleShape)
+                                        .testTag("document_bulk_purge_button")
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.DeleteForever,
@@ -329,7 +361,10 @@ fun DocumentVaultScreen(
                                     )
                                 }
                             }
-                            IconButton(onClick = { viewModel.clearSelection() }) {
+                            IconButton(
+                                onClick = { viewModel.clearSelection() },
+                                modifier = Modifier.pressPop3D(shape = CircleShape)
+                            ) {
                                 Icon(imageVector = Icons.Default.Close, contentDescription = "Clear Selection")
                             }
                         }
@@ -349,7 +384,9 @@ fun DocumentVaultScreen(
                     FilterChip(
                         selected = selectedCollectionFilter == null,
                         onClick = { viewModel.setCollectionFilter(null) },
-                        label = { Text("All Collections") }
+                        label = { Text("All Collections") },
+                        elevation = FilterChipDefaults.filterChipElevation(elevation = 0.dp, pressedElevation = 0.dp),
+                        modifier = Modifier.pressPop3D(shape = RoundedCornerShape(8.dp))
                     )
                     availableCollections.forEach { colName ->
                         FilterChip(
@@ -361,7 +398,9 @@ fun DocumentVaultScreen(
                                     viewModel.setCollectionFilter(colName)
                                 }
                             },
-                            label = { Text(colName) }
+                            label = { Text(colName) },
+                            elevation = FilterChipDefaults.filterChipElevation(elevation = 0.dp, pressedElevation = 0.dp),
+                            modifier = Modifier.pressPop3D(shape = RoundedCornerShape(8.dp))
                         )
                     }
                 }
@@ -380,7 +419,10 @@ fun DocumentVaultScreen(
                         selected = filterOption == filter,
                         onClick = { viewModel.setFilterOption(filter) },
                         label = { Text(filter.displayName) },
-                        modifier = Modifier.testTag("filter_chip_${filter.name.lowercase()}")
+                        elevation = FilterChipDefaults.filterChipElevation(elevation = 0.dp, pressedElevation = 0.dp),
+                        modifier = Modifier
+                            .pressPop3D(shape = RoundedCornerShape(8.dp))
+                            .testTag("filter_chip_${filter.name.lowercase()}")
                     )
                 }
             }
@@ -504,6 +546,8 @@ fun DocumentVaultScreen(
         val selectedItems = filteredDocuments.filter { selectedItemIds.contains(it.metadata.id) }
         AlertDialog(
             onDismissRequest = { viewModel.dismissConfirmationDialog() },
+            containerColor = MaterialTheme.colorScheme.background,
+            tonalElevation = 0.dp,
             title = {
                 Text(
                     when (dialogType) {
@@ -530,7 +574,8 @@ fun DocumentVaultScreen(
                             DocumentConfirmationType.PERMANENT_DELETE -> viewModel.confirmPermanentDelete(selectedItems)
                             DocumentConfirmationType.RESTORE -> viewModel.confirmRestore(selectedItems)
                         }
-                    }
+                    },
+                    modifier = Modifier.pressPop3D(shape = RoundedCornerShape(14.dp))
                 ) {
                     Text(
                         when (dialogType) {
@@ -543,7 +588,10 @@ fun DocumentVaultScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { viewModel.dismissConfirmationDialog() }) {
+                TextButton(
+                    onClick = { viewModel.dismissConfirmationDialog() },
+                    modifier = Modifier.pressPop3D(shape = RoundedCornerShape(14.dp))
+                ) {
                     Text("Cancel")
                 }
             }
@@ -554,6 +602,8 @@ fun DocumentVaultScreen(
     importProgress?.let { progress ->
         AlertDialog(
             onDismissRequest = { if (progress.isFinished) viewModel.dismissImportProgress() },
+            containerColor = MaterialTheme.colorScheme.background,
+            tonalElevation = 0.dp,
             title = { Text(if (progress.isFinished) "Import Completed" else "Encrypting Documents...") },
             text = {
                 Column {
@@ -585,7 +635,10 @@ fun DocumentVaultScreen(
             },
             confirmButton = {
                 if (progress.isFinished) {
-                    TextButton(onClick = { viewModel.dismissImportProgress() }) {
+                    TextButton(
+                        onClick = { viewModel.dismissImportProgress() },
+                        modifier = Modifier.pressPop3D(shape = RoundedCornerShape(14.dp))
+                    ) {
                         Text("Done")
                     }
                 }
@@ -679,7 +732,10 @@ private fun EmptyDocumentVaultState(
                 Spacer(modifier = Modifier.height(20.dp))
                 Button(
                     onClick = onImportClicked,
-                    modifier = Modifier.testTag("document_empty_import_button")
+                    elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp, pressedElevation = 0.dp),
+                    modifier = Modifier
+                        .pressPop3D(shape = RoundedCornerShape(14.dp))
+                        .testTag("document_empty_import_button")
                 ) {
                     Icon(imageVector = Icons.Default.UploadFile, contentDescription = null)
                     Spacer(modifier = Modifier.width(8.dp))

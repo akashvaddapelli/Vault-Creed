@@ -47,11 +47,10 @@ object VaultEntityMapper {
                     put("documentCategory", payload.documentCategory)
                 }
                 is VaultItemPayload.Password -> {
-                    put("websiteUrl", payload.websiteUrl)
-                    put("username", payload.username)
-                    put("email", payload.email)
+                    if (payload.encryptedSensitiveFields.isNotBlank()) {
+                        put("encryptedFields", payload.encryptedSensitiveFields)
+                    }
                     put("encryptedPasswordRef", payload.encryptedPasswordRef)
-                    put("recoveryEmail", payload.recoveryEmail)
                     put("passwordStrength", payload.passwordStrength)
                     put("strengthScorePlaceholder", payload.strengthScorePlaceholder)
                     put("passwordFingerprint", payload.passwordFingerprint)
@@ -66,10 +65,11 @@ object VaultEntityMapper {
                     put("wordCount", payload.wordCount)
                 }
                 is VaultItemPayload.Email -> {
-                    put("emailAddress", payload.emailAddress)
+                    if (payload.encryptedSensitiveFields.isNotBlank()) {
+                        put("encryptedFields", payload.encryptedSensitiveFields)
+                    }
                     put("accountName", payload.accountName)
                     put("provider", payload.provider)
-                    put("recoveryEmail", payload.recoveryEmail)
                     put("threadCount", payload.threadCount)
                 }
                 is VaultItemPayload.Generic -> {
@@ -86,6 +86,9 @@ object VaultEntityMapper {
             item.parentEmailId?.takeIf { it.isNotBlank() }?.let { put("parentEmailId", it) }
             item.driveFileId?.takeIf { it.isNotBlank() }?.let { put("driveFileId", it) }
             item.deletedAt?.let { put("deletedAt", it) }
+            if (item.driveTrashed) {
+                put("driveTrashed", true)
+            }
         }.toString()
 
         val tagsJsonArray = JSONArray().apply {
@@ -124,7 +127,7 @@ object VaultEntityMapper {
             securityProfileVersion = item.securityProfileVersion,
             status = effectiveStatus.name,
             version = item.version,
-            notes = item.notes,
+            notes = if (payload is VaultItemPayload.Password || item.category == VaultCategoryType.PASSWORDS) "" else item.notes,
             description = item.description,
             ownerId = item.ownerId,
             createdBy = item.createdBy,
@@ -210,6 +213,8 @@ object VaultEntityMapper {
             null
         }
 
+            val driveTrashed = payloadJson.optBoolean("driveTrashed", false)
+
         return BaseVaultItem(
             id = entity.id,
             title = entity.title,
@@ -241,7 +246,8 @@ object VaultEntityMapper {
             parentNoteId = parentNoteId,
             parentEmailId = parentEmailId,
             driveFileId = driveFileId,
-            deletedAt = deletedAt
+            deletedAt = deletedAt,
+            driveTrashed = driveTrashed
         )
     }
 
@@ -276,35 +282,43 @@ object VaultEntityMapper {
                 extension = json.optString("extension", ""),
                 documentCategory = json.optString("documentCategory", "Other")
             )
-            "PASSWORD" -> VaultItemPayload.Password(
-                metadata = baseItem,
-                websiteUrl = json.optString("websiteUrl", ""),
-                username = json.optString("username", ""),
-                email = json.optString("email", ""),
-                encryptedPasswordRef = json.optString("encryptedPasswordRef", ""),
-                recoveryEmail = json.optString("recoveryEmail", ""),
-                passwordStrength = json.optString("passwordStrength", "Medium"),
-                strengthScorePlaceholder = json.optInt("strengthScorePlaceholder", 0),
-                passwordFingerprint = json.optString("passwordFingerprint", ""),
-                categoryName = json.optString("categoryName", "Personal"),
-                collectionsJson = json.optString("collectionsJson", "[]"),
-                expiryIntervalDays = json.optLong("expiryIntervalDays", 0L),
-                historyJson = json.optString("historyJson", "[]")
-            )
+            "PASSWORD" -> {
+                val encryptedFields = json.optString("encryptedFields", "")
+                VaultItemPayload.Password(
+                    metadata = baseItem,
+                    websiteUrl = if (encryptedFields.isBlank()) json.optString("websiteUrl", "") else "",
+                    username = if (encryptedFields.isBlank()) json.optString("username", "") else "",
+                    email = if (encryptedFields.isBlank()) json.optString("email", "") else "",
+                    encryptedPasswordRef = json.optString("encryptedPasswordRef", ""),
+                    recoveryEmail = if (encryptedFields.isBlank()) json.optString("recoveryEmail", "") else "",
+                    passwordStrength = json.optString("passwordStrength", "Medium"),
+                    strengthScorePlaceholder = json.optInt("strengthScorePlaceholder", 0),
+                    passwordFingerprint = json.optString("passwordFingerprint", ""),
+                    categoryName = json.optString("categoryName", "Personal"),
+                    collectionsJson = json.optString("collectionsJson", "[]"),
+                    expiryIntervalDays = json.optLong("expiryIntervalDays", 0L),
+                    historyJson = json.optString("historyJson", "[]"),
+                    encryptedSensitiveFields = encryptedFields
+                )
+            }
             "NOTE" -> VaultItemPayload.Note(
                 metadata = baseItem,
                 encryptedContentRef = json.optString("encryptedContentRef", ""),
                 characterCount = json.optInt("characterCount", 0),
                 wordCount = json.optInt("wordCount", 0)
             )
-            "EMAIL" -> VaultItemPayload.Email(
-                metadata = baseItem,
-                emailAddress = json.optString("emailAddress", ""),
-                accountName = json.optString("accountName", ""),
-                provider = json.optString("provider", "Generic IMAP/SMTP"),
-                recoveryEmail = json.optString("recoveryEmail", ""),
-                threadCount = json.optInt("threadCount", 1)
-            )
+            "EMAIL" -> {
+                val encryptedFields = json.optString("encryptedFields", "")
+                VaultItemPayload.Email(
+                    metadata = baseItem,
+                    emailAddress = if (encryptedFields.isBlank()) json.optString("emailAddress", "") else "",
+                    accountName = json.optString("accountName", ""),
+                    provider = json.optString("provider", "Generic IMAP/SMTP"),
+                    recoveryEmail = if (encryptedFields.isBlank()) json.optString("recoveryEmail", "") else "",
+                    threadCount = json.optInt("threadCount", 1),
+                    encryptedSensitiveFields = encryptedFields
+                )
+            }
             else -> VaultItemPayload.Generic(
                 metadata = baseItem
             )

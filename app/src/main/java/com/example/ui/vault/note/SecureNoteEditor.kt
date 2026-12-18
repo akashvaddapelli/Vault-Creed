@@ -2,6 +2,7 @@ package com.example.ui.vault.note
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -41,6 +42,7 @@ import androidx.compose.ui.window.SecureFlagPolicy
 import com.example.data.vault.note.model.NoteContentPayload
 import com.example.data.vault.note.model.NoteVersion
 import com.example.security.EnforceSecureWindowFlag
+import com.example.ui.theme.pressPop3D
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.*
@@ -224,33 +226,42 @@ fun SecureNoteEditor(
                         )
                     },
                     navigationIcon = {
-                        IconButton(onClick = {
-                            if (hasUnsavedChanges) {
-                                onSave(
-                                    title.ifBlank { "Untitled Note" },
-                                    contentText.text,
-                                    colorAccent,
-                                    reminderPlaceholder.takeIf { it.isNotEmpty() },
-                                    isFavorite,
-                                    isPinned,
-                                    "Manual Save"
-                                )
-                            }
-                            onBack()
-                        }) {
+                        IconButton(
+                            onClick = {
+                                if (hasUnsavedChanges) {
+                                    onSave(
+                                        title.ifBlank { "Untitled Note" },
+                                        contentText.text,
+                                        colorAccent,
+                                        reminderPlaceholder.takeIf { it.isNotEmpty() },
+                                        isFavorite,
+                                        isPinned,
+                                        "Manual Save"
+                                    )
+                                }
+                                onBack()
+                            },
+                            modifier = Modifier.pressPop3D(shape = CircleShape)
+                        ) {
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Save and Back")
                         }
                     },
                     actions = {
                         // Favorite/Pinned buttons
-                        IconButton(onClick = { isPinned = !isPinned }) {
+                        IconButton(
+                            onClick = { isPinned = !isPinned },
+                            modifier = Modifier.pressPop3D(shape = CircleShape)
+                        ) {
                             Icon(
                                 Icons.Default.PushPin,
                                 contentDescription = "Pin",
                                 tint = if (isPinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
                             )
                         }
-                        IconButton(onClick = { isFavorite = !isFavorite }) {
+                        IconButton(
+                            onClick = { isFavorite = !isFavorite },
+                            modifier = Modifier.pressPop3D(shape = CircleShape)
+                        ) {
                             Icon(
                                 if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
                                 contentDescription = "Favorite",
@@ -259,7 +270,10 @@ fun SecureNoteEditor(
                         }
 
                         // Theme switch
-                        IconButton(onClick = { isDarkTheme = !isDarkTheme }) {
+                        IconButton(
+                            onClick = { isDarkTheme = !isDarkTheme },
+                            modifier = Modifier.pressPop3D(shape = CircleShape)
+                        ) {
                             Icon(
                                 imageVector = if (isDarkTheme) Icons.Default.LightMode else Icons.Default.DarkMode,
                                 contentDescription = "Switch Theme"
@@ -267,18 +281,21 @@ fun SecureNoteEditor(
                         }
 
                         // Save manually
-                        TextButton(onClick = {
-                            onSave(
-                                title.ifBlank { "Untitled Note" },
-                                contentText.text,
-                                colorAccent,
-                                reminderPlaceholder.takeIf { it.isNotEmpty() },
-                                isFavorite,
-                                isPinned,
-                                "User Save"
-                            )
-                            hasUnsavedChanges = false
-                        }) {
+                        TextButton(
+                            onClick = {
+                                onSave(
+                                    title.ifBlank { "Untitled Note" },
+                                    contentText.text,
+                                    colorAccent,
+                                    reminderPlaceholder.takeIf { it.isNotEmpty() },
+                                    isFavorite,
+                                    isPinned,
+                                    "User Save"
+                                )
+                                hasUnsavedChanges = false
+                            },
+                            modifier = Modifier.pressPop3D(shape = RoundedCornerShape(12.dp))
+                        ) {
                             Text("Save", fontWeight = FontWeight.Bold)
                         }
                     }
@@ -287,7 +304,8 @@ fun SecureNoteEditor(
             bottomBar = {
                 // Formatting bar above virtual keyboard
                 Surface(
-                    tonalElevation = 8.dp,
+                    tonalElevation = 0.dp,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     color = MaterialTheme.colorScheme.surface
                 ) {
                     Column {
@@ -305,7 +323,9 @@ fun SecureNoteEditor(
                                     val isSelected = colorAccent == colorStr
                                     Box(
                                         modifier = Modifier
+                                            .minimumInteractiveComponentSize()
                                             .size(20.dp)
+                                            .pressPop3D(shape = CircleShape)
                                             .clip(CircleShape)
                                             .background(
                                                 if (colorStr == "#FFFFFF") Color.LightGray else Color(
@@ -334,27 +354,35 @@ fun SecureNoteEditor(
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             // Undo & Redo
-                            IconButton(onClick = { triggerUndo() }, enabled = undoStack.size > 1) {
+                            IconButton(
+                                onClick = { triggerUndo() },
+                                enabled = undoStack.size > 1,
+                                modifier = Modifier.pressPop3D(shape = CircleShape, enabled = undoStack.size > 1)
+                            ) {
                                 Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = "Undo")
                             }
-                            IconButton(onClick = { triggerRedo() }, enabled = redoStack.isNotEmpty()) {
+                            IconButton(
+                                onClick = { triggerRedo() },
+                                enabled = redoStack.isNotEmpty(),
+                                modifier = Modifier.pressPop3D(shape = CircleShape, enabled = redoStack.isNotEmpty())
+                            ) {
                                 Icon(Icons.AutoMirrored.Filled.Redo, contentDescription = "Redo")
                             }
 
                             VerticalDivider(modifier = Modifier.height(24.dp))
 
                             // Markdown symbols
-                            TextButton(onClick = { insertFormatting("# ") }) { Text("H1") }
-                            TextButton(onClick = { insertFormatting("## ") }) { Text("H2") }
-                            TextButton(onClick = { insertFormatting("**", "**") }) { Text("B") }
-                            TextButton(onClick = { insertFormatting("*", "*") }) { Text("I") }
-                            TextButton(onClick = { insertFormatting("<u>", "</u>") }) { Text("U") }
-                            TextButton(onClick = { insertFormatting("- ") }) { Text("Bullet") }
-                            TextButton(onClick = { insertFormatting("1. ") }) { Text("123") }
-                            TextButton(onClick = { insertFormatting("- [ ] ") }) { Text("Task") }
-                            TextButton(onClick = { insertFormatting("> ") }) { Text("Quote") }
-                            TextButton(onClick = { insertFormatting("`", "`") }) { Text("Code") }
-                            TextButton(onClick = { insertFormatting("\n---\n") }) { Text("Line") }
+                            TextButton(onClick = { insertFormatting("# ") }, modifier = Modifier.pressPop3D(shape = RoundedCornerShape(10.dp))) { Text("H1") }
+                            TextButton(onClick = { insertFormatting("## ") }, modifier = Modifier.pressPop3D(shape = RoundedCornerShape(10.dp))) { Text("H2") }
+                            TextButton(onClick = { insertFormatting("**", "**") }, modifier = Modifier.pressPop3D(shape = RoundedCornerShape(10.dp))) { Text("B") }
+                            TextButton(onClick = { insertFormatting("*", "*") }, modifier = Modifier.pressPop3D(shape = RoundedCornerShape(10.dp))) { Text("I") }
+                            TextButton(onClick = { insertFormatting("<u>", "</u>") }, modifier = Modifier.pressPop3D(shape = RoundedCornerShape(10.dp))) { Text("U") }
+                            TextButton(onClick = { insertFormatting("- ") }, modifier = Modifier.pressPop3D(shape = RoundedCornerShape(10.dp))) { Text("Bullet") }
+                            TextButton(onClick = { insertFormatting("1. ") }, modifier = Modifier.pressPop3D(shape = RoundedCornerShape(10.dp))) { Text("123") }
+                            TextButton(onClick = { insertFormatting("- [ ] ") }, modifier = Modifier.pressPop3D(shape = RoundedCornerShape(10.dp))) { Text("Task") }
+                            TextButton(onClick = { insertFormatting("> ") }, modifier = Modifier.pressPop3D(shape = RoundedCornerShape(10.dp))) { Text("Quote") }
+                            TextButton(onClick = { insertFormatting("`", "`") }, modifier = Modifier.pressPop3D(shape = RoundedCornerShape(10.dp))) { Text("Code") }
+                            TextButton(onClick = { insertFormatting("\n---\n") }, modifier = Modifier.pressPop3D(shape = RoundedCornerShape(10.dp))) { Text("Line") }
                         }
                     }
                 }
@@ -436,7 +464,14 @@ fun SecureNoteEditor(
                 ) {
                     FloatingActionButton(
                         onClick = { showHistorySheet = true },
-                        containerColor = MaterialTheme.colorScheme.primaryContainer
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        elevation = FloatingActionButtonDefaults.elevation(
+                            defaultElevation = 0.dp,
+                            pressedElevation = 0.dp,
+                            focusedElevation = 0.dp,
+                            hoveredElevation = 0.dp
+                        ),
+                        modifier = Modifier.pressPop3D(shape = RoundedCornerShape(16.dp))
                     ) {
                         Icon(Icons.Default.History, contentDescription = "Version History")
                     }
@@ -445,6 +480,8 @@ fun SecureNoteEditor(
                 if (showHistorySheet) {
                     ModalBottomSheet(
                         onDismissRequest = { showHistorySheet = false },
+                        containerColor = MaterialTheme.colorScheme.background,
+                        tonalElevation = 0.dp,
                         properties = ModalBottomSheetProperties(securePolicy = SecureFlagPolicy.SecureOn)
                     ) {
                         VersionHistorySheet(
@@ -548,6 +585,8 @@ fun LiveMarkdownPreview(
                     // Render current block
                     Card(
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(vertical = 4.dp)
@@ -698,7 +737,10 @@ fun VersionHistorySheet(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text("Version History", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            IconButton(onClick = onDismiss) {
+            IconButton(
+                onClick = onDismiss,
+                modifier = Modifier.pressPop3D(shape = CircleShape)
+            ) {
                 Icon(Icons.Default.Close, contentDescription = "Close")
             }
         }
@@ -722,6 +764,8 @@ fun VersionHistorySheet(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(vertical = 6.dp),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
                     ) {
                         Row(
@@ -738,7 +782,10 @@ fun VersionHistorySheet(
                             }
                             Button(
                                 onClick = { onRestore(version) },
-                                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
+                                shape = RoundedCornerShape(14.dp),
+                                elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp, pressedElevation = 0.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                                modifier = Modifier.pressPop3D(shape = RoundedCornerShape(14.dp))
                             ) {
                                 Text("Restore")
                             }

@@ -2,14 +2,18 @@ package com.example.ui.search
 
 import android.content.Context
 import androidx.compose.animation.*
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import com.example.ui.theme.SoftDivider
+import com.example.ui.theme.pressPop3D
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
@@ -102,14 +106,19 @@ fun UniversalSearchScreen(
             CenterAlignedTopAppBar(
                 title = { Text("Universal Secure Search", fontWeight = FontWeight.Bold) },
                 navigationIcon = {
-                    IconButton(onClick = onBackClicked) {
+                    IconButton(
+                        onClick = onBackClicked,
+                        modifier = Modifier.pressPop3D(shape = CircleShape)
+                    ) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                     }
                 },
                 actions = {
                     IconButton(
                         onClick = { showFiltersPanel = !showFiltersPanel },
-                        modifier = Modifier.testTag("search_filter_toggle_btn")
+                        modifier = Modifier
+                            .pressPop3D(shape = CircleShape)
+                            .testTag("search_filter_toggle_btn")
                     ) {
                         Icon(
                             imageVector = if (showFiltersPanel) Icons.Default.FilterAltOff else Icons.Default.FilterAlt,
@@ -153,9 +162,14 @@ fun UniversalSearchScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                        val unlockInteraction = remember { MutableInteractionSource() }
                         Button(
                             onClick = onRequireVaultUnlock,
-                            modifier = Modifier.testTag("search_unlock_vault_btn")
+                            interactionSource = unlockInteraction,
+                            elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp, 0.dp, 0.dp, 0.dp),
+                            modifier = Modifier
+                                .pressPop3D(interactionSource = unlockInteraction, shape = RoundedCornerShape(14.dp))
+                                .testTag("search_unlock_vault_btn")
                         ) {
                             Text("Unlock Vault")
                         }
@@ -173,9 +187,10 @@ fun UniversalSearchScreen(
                 leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                 trailingIcon = {
                     if (searchQuery.isNotEmpty()) {
-                        IconButton(onClick = {
-                            viewModel.setSearchQuery("")
-                        }) {
+                        IconButton(
+                            onClick = { viewModel.setSearchQuery("") },
+                            modifier = Modifier.pressPop3D(shape = CircleShape)
+                        ) {
                             Icon(Icons.Default.Clear, contentDescription = "Clear search")
                         }
                     }
@@ -196,17 +211,22 @@ fun UniversalSearchScreen(
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 4.dp),
                     shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                    border = BorderStroke(1.dp, SoftDivider),
+                    color = MaterialTheme.colorScheme.surface
                 ) {
                     Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("Advanced Filters", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
 
                         // Category selection chip row
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            val allChipInteraction = remember { MutableInteractionSource() }
                             InputChip(
                                 selected = filters.selectedCategory == null,
                                 onClick = { viewModel.setFilters(filters.copy(selectedCategory = null)) },
-                                label = { Text("All") }
+                                label = { Text("All") },
+                                interactionSource = allChipInteraction,
+                                elevation = InputChipDefaults.inputChipElevation(elevation = 0.dp, pressedElevation = 0.dp),
+                                modifier = Modifier.pressPop3D(interactionSource = allChipInteraction, shape = RoundedCornerShape(8.dp))
                             )
                             VaultCategoryType.values().forEach { category ->
                                 if (
@@ -215,10 +235,14 @@ fun UniversalSearchScreen(
                                     category != VaultCategoryType.RECENT &&
                                     category != VaultCategoryType.EMAIL_ATTACHMENT
                                 ) {
+                                    val catInteraction = remember { MutableInteractionSource() }
                                     InputChip(
                                         selected = filters.selectedCategory == category,
                                         onClick = { viewModel.setFilters(filters.copy(selectedCategory = category)) },
-                                        label = { Text(category.name.lowercase().capitalize()) }
+                                        label = { Text(category.name.lowercase().capitalize()) },
+                                        interactionSource = catInteraction,
+                                        elevation = InputChipDefaults.inputChipElevation(elevation = 0.dp, pressedElevation = 0.dp),
+                                        modifier = Modifier.pressPop3D(interactionSource = catInteraction, shape = RoundedCornerShape(8.dp))
                                     )
                                 }
                             }
@@ -252,7 +276,10 @@ fun UniversalSearchScreen(
                             Text("Sort by:", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
                             var showSortDropdown by remember { mutableStateOf(false) }
                             Box {
-                                TextButton(onClick = { showSortDropdown = true }) {
+                                TextButton(
+                                    onClick = { showSortDropdown = true },
+                                    modifier = Modifier.pressPop3D(shape = RoundedCornerShape(14.dp))
+                                ) {
                                     Text(sortOption.displayName)
                                     Icon(Icons.Default.ArrowDropDown, contentDescription = null)
                                 }
@@ -282,17 +309,26 @@ fun UniversalSearchScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text("Recent Searches", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                        TextButton(onClick = { viewModel.clearRecentSearches() }) {
+                        TextButton(
+                            onClick = { viewModel.clearRecentSearches() },
+                            modifier = Modifier.pressPop3D(shape = RoundedCornerShape(14.dp))
+                        ) {
                             Text("Clear All")
                         }
                     }
                     recentSearches.forEach { search ->
+                        val recentInteraction = remember { MutableInteractionSource() }
                         ListItem(
                             headlineContent = { Text(search) },
                             leadingContent = { Icon(Icons.Default.History, contentDescription = null) },
-                            modifier = Modifier.clickable {
-                                viewModel.setSearchQuery(search)
-                            }
+                            modifier = Modifier
+                                .pressPop3D(interactionSource = recentInteraction, shape = RoundedCornerShape(12.dp))
+                                .clickable(
+                                    interactionSource = recentInteraction,
+                                    indication = null
+                                ) {
+                                    viewModel.setSearchQuery(search)
+                                }
                         )
                     }
                 }
@@ -368,9 +404,13 @@ fun FilterSwitchChip(
     onCheckedChange: (Boolean) -> Unit,
     label: String
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
     FilterChip(
         selected = selected,
         onClick = { onCheckedChange(!selected) },
+        interactionSource = interactionSource,
+        elevation = FilterChipDefaults.filterChipElevation(elevation = 0.dp, pressedElevation = 0.dp),
+        modifier = Modifier.pressPop3D(interactionSource = interactionSource, shape = RoundedCornerShape(8.dp)),
         label = { Text(label) },
         leadingIcon = if (selected) {
             { Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(12.dp)) }
@@ -385,64 +425,76 @@ fun SearchResultItemCard(
     item: BaseVaultItem,
     onClick: () -> Unit
 ) {
-    ListItem(
-        headlineContent = { Text(item.title, fontWeight = FontWeight.Bold) },
-        supportingContent = {
-            Column {
-                Text(
-                    text = "Size: ${item.sizeBytes} Bytes • Modified: ${formatTimestamp(item.modifiedAt)}",
-                    style = MaterialTheme.typography.bodySmall
-                )
-                if (item.tags.isNotEmpty()) {
-                    Row(
-                        modifier = Modifier.padding(top = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        item.tags.forEach { tag ->
-                            Surface(
-                                color = MaterialTheme.colorScheme.primaryContainer,
-                                shape = RoundedCornerShape(6.dp)
-                            ) {
-                                Text(
-                                    text = tag.name,
-                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
-                                )
+    val interactionSource = remember { MutableInteractionSource() }
+    Card(
+        onClick = onClick,
+        interactionSource = interactionSource,
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, SoftDivider),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp, pressedElevation = 0.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 4.dp)
+            .pressPop3D(interactionSource = interactionSource, shape = RoundedCornerShape(16.dp))
+    ) {
+        ListItem(
+            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+            headlineContent = { Text(item.title, fontWeight = FontWeight.Bold) },
+            supportingContent = {
+                Column {
+                    Text(
+                        text = "Size: ${item.sizeBytes} Bytes • Modified: ${formatTimestamp(item.modifiedAt)}",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    if (item.tags.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier.padding(top = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            item.tags.forEach { tag ->
+                                Surface(
+                                    color = MaterialTheme.colorScheme.primaryContainer,
+                                    shape = RoundedCornerShape(6.dp)
+                                ) {
+                                    Text(
+                                        text = tag.name,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                                    )
+                                }
                             }
                         }
                     }
                 }
-            }
-        },
-        leadingContent = {
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primaryContainer),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = getCategoryIcon(item.category),
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary
-                )
-            }
-        },
-        trailingContent = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (item.isPinned) {
-                    Icon(Icons.Default.PushPin, contentDescription = "Pinned", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
+            },
+            leadingContent = {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primaryContainer),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = getCategoryIcon(item.category),
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
                 }
-                if (item.isFavorite) {
-                    Icon(Icons.Default.Star, contentDescription = "Favorite", tint = Color(0xFFFFC107), modifier = Modifier.size(16.dp))
+            },
+            trailingContent = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (item.isPinned) {
+                        Icon(Icons.Default.PushPin, contentDescription = "Pinned", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
+                    }
+                    if (item.isFavorite) {
+                        Icon(Icons.Default.Star, contentDescription = "Favorite", tint = com.example.ui.theme.CoralBadge, modifier = Modifier.size(16.dp))
+                    }
                 }
             }
-        },
-        modifier = Modifier
-            .clickable(onClick = onClick)
-            .padding(vertical = 2.dp)
-    )
+        )
+    }
 }
 
 fun getCategoryIcon(category: VaultCategoryType): androidx.compose.ui.graphics.vector.ImageVector {

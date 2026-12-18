@@ -17,9 +17,11 @@ import com.example.data.storage.contract.MetadataService
 import com.example.data.storage.contract.StorageRepository
 import com.example.data.storage.contract.StorageService
 import com.example.data.storage.contract.TrashService
+import com.example.data.storage.db.SensitiveMetadataCrypto
 import com.example.data.storage.db.VaultDao
 import com.example.data.storage.db.VaultDatabase
 import com.example.data.storage.db.VaultEntityMapper
+import com.example.data.storage.db.VaultSensitiveDataMigrator
 import com.example.data.storage.impl.AuditLogServiceImpl
 import com.example.data.storage.impl.EncryptionServiceImpl
 import com.example.data.storage.impl.ExportServiceImpl
@@ -32,6 +34,7 @@ import com.example.data.storage.model.AuditEventType
 import com.example.data.storage.model.AuditLogSeverity
 import com.example.data.storage.model.ExportDestination
 import com.example.data.storage.model.ExportDestinationMode
+import com.example.data.storage.model.VaultFileLifecycleState
 import com.example.data.vault.password.ClipboardSecurityManager
 import com.example.data.vault.password.PasswordCollection
 import com.example.data.vault.password.PasswordExpiry
@@ -42,6 +45,7 @@ import com.example.data.vault.password.PasswordHistoryEntry
 import com.example.data.vault.password.PasswordHistoryManager
 import com.example.data.vault.password.PasswordStrengthEvaluator
 import com.example.data.vault.password.WebsiteUrlValidator
+import com.example.security.SessionManager
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -49,7 +53,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 import java.util.UUID
 
@@ -101,7 +108,8 @@ class PasswordVaultViewModel(
     private val exportService: ExportService,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val securityPreferences: com.example.data.SecurityPreferences? = null,
-    private val webVaultSyncCoordinator: com.example.data.webvault.WebVaultSyncCoordinator? = null
+    private val webVaultSyncCoordinator: com.example.data.webvault.WebVaultSyncCoordinator? = null,
+    private val sessionManager: SessionManager? = null
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow<PasswordVaultUiState>(PasswordVaultUiState.Loading)
@@ -149,6 +157,19 @@ class PasswordVaultViewModel(
     val userNotice: StateFlow<String?> = _userNotice.asStateFlow()
 
     init {
+        if (sessionManager != null) {
+            combine(
+                sessionManager.isApplicationSessionActive,
+                sessionManager.isVaultSessionActive
+            ) { appActive, vaultActive -> appActive && vaultActive }
+                .distinctUntilChanged()
+                .onEach { active ->
+                    if (!active) {
+                        closeDetailModal()
+                    }
+                }
+                .launchIn(viewModelScope)
+        }
         loadPasswords()
     }
 
@@ -160,11 +181,34 @@ class PasswordVaultViewModel(
                     com.example.data.storage.model.TrashRetentionPolicy(retentionDays = 30)
                 )
             }
+            runCatching {
+                VaultSensitiveDataMigrator.migrateLegacyPlaintextRowsIfNeeded(
+                    vaultDao = vaultDao,
+                    encryptionService = metadataService.getEncryptionService(),
+                    storageRepository = storageRepository
+                )
+            }
+            runCatching {
+                vaultDao.getAllItemsSync()
+                    .filter {
+                        it.category == VaultCategoryType.PASSWORDS.name &&
+                            it.status == VaultItemStatus.ACTIVE.name
+                    }
+                    .forEach { entity ->
+                        if (storageService.getLifecycleState(entity.id) == VaultFileLifecycleState.ENCRYPTED &&
+                            storageService.exists(entity.id)
+                        ) {
+                            storageService.updateLifecycleState(entity.id, VaultFileLifecycleState.AVAILABLE)
+                        }
+                    }
+            }
 
             val passwordsFlow: Flow<List<VaultItemPayload.Password>> = vaultDao
                 .getItemsByCategory(VaultCategoryType.PASSWORDS.name)
                 .map { entities ->
-                    entities.mapNotNull { VaultEntityMapper.toPayloadDomain(it) as? VaultItemPayload.Password }
+                    entities.mapNotNull { entity ->
+                        metadataService.toDecryptedPayloadDomain(entity) as? VaultItemPayload.Password
+                    }
                 }
 
             combine(
@@ -343,7 +387,7 @@ class PasswordVaultViewModel(
         clearDecryptedPassword()
         _decryptedHistory.value = emptyList()
 
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(ioDispatcher) {
             metadataService.updateMetadata(item.metadata.id) {
                 it.copy(lastViewedAt = System.currentTimeMillis())
             }
@@ -363,7 +407,7 @@ class PasswordVaultViewModel(
 
     fun revealPassword() {
         val detailItem = _selectedDetailItem.value ?: return
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(ioDispatcher) {
             val payloadBytesResult = storageService.readEncryptedPayload(detailItem.metadata.id)
             payloadBytesResult.onSuccess { encryptedBytes ->
                 val decryptResult = encryptionService.decrypt(encryptedBytes)
@@ -410,7 +454,7 @@ class PasswordVaultViewModel(
     }
 
     fun loadPasswordHistory(item: VaultItemPayload.Password) {
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(ioDispatcher) {
             val historyEntries = PasswordHistoryManager.parseHistoryJson(item.historyJson)
             if (historyEntries.isEmpty()) {
                 _decryptedHistory.value = emptyList()
@@ -483,6 +527,12 @@ class PasswordVaultViewModel(
                 val writeResult = storageService.writeEncryptedPayload(itemId, encryptedBytes)
 
                 writeResult.onSuccess {
+                    val lifecycleResult = storageService.updateLifecycleState(itemId, VaultFileLifecycleState.AVAILABLE)
+                    if (lifecycleResult.isFailure) {
+                        _userNotice.value = "Failed to finalize encrypted credential storage."
+                        return@onSuccess
+                    }
+
                     // 3. Build BaseVaultItem metadata
                     val baseMetadata = BaseVaultItem(
                         id = itemId,
@@ -516,6 +566,12 @@ class PasswordVaultViewModel(
                         expiryIntervalDays = expiryIntervalDays,
                         historyJson = updatedHistoryJson
                     )
+                    val preparedPayload = SensitiveMetadataCrypto
+                        .preparePasswordPayloadForStorage(payload, metadataService.getEncryptionService())
+                        .getOrElse {
+                            _userNotice.value = "Failed to encrypt credential metadata."
+                            return@onSuccess
+                        }
 
                     // Audit category / collection / reuse events
                     if (_selectedDetailItem.value?.categoryName != categoryName) {
@@ -525,13 +581,15 @@ class PasswordVaultViewModel(
                         auditLog(AuditEventType.PASSWORD_COLLECTION_CHANGED, "Collections updated for $title")
                     }
 
-                    // 5. Save metadata with payload into Room DB
-                    metadataService.saveMetadataWithPayload(payload).onSuccess {
+                    // 5. Save metadata with payload into Room DB (only encryptedFields persisted; no plaintext)
+                    metadataService.saveMetadataWithPayload(preparedPayload).onSuccess {
                         webVaultSyncCoordinator?.enqueueUpload(itemId)
                         val eventType = if (existingItemId == null) AuditEventType.PASSWORD_CREATED else AuditEventType.PASSWORD_UPDATED
                         auditLog(eventType, "Saved encrypted password credential: $title")
                         _userNotice.value = if (existingItemId == null) "Credential saved securely." else "Credential updated."
-                        _selectedDetailItem.value = payload
+                        _selectedDetailItem.value = payload.copy(
+                            encryptedSensitiveFields = preparedPayload.encryptedSensitiveFields
+                        )
                     }.onFailure {
                         _userNotice.value = "Failed to save credential metadata."
                     }
@@ -545,7 +603,7 @@ class PasswordVaultViewModel(
     }
 
     fun toggleFavorite(item: VaultItemPayload.Password) {
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(ioDispatcher) {
             val newFav = !item.metadata.isFavorite
             metadataService.updateMetadata(item.metadata.id) {
                 it.copy(isFavorite = newFav)
@@ -558,42 +616,87 @@ class PasswordVaultViewModel(
     }
 
     fun moveToTrash(items: List<VaultItemPayload.Password>) {
-        viewModelScope.launch(Dispatchers.IO) {
+        if (items.isEmpty()) return
+        viewModelScope.launch(ioDispatcher) {
+            var movedCount = 0
+            var firstError: Throwable? = null
             items.forEach { item ->
-                trashService.moveToTrash(item.metadata.id)
-                auditLog(AuditEventType.PASSWORD_DELETED, "Moved password credential to trash: ${item.metadata.title}")
+                if (storageService.getLifecycleState(item.metadata.id) == VaultFileLifecycleState.ENCRYPTED &&
+                    storageService.exists(item.metadata.id)
+                ) {
+                    storageService.updateLifecycleState(item.metadata.id, VaultFileLifecycleState.AVAILABLE)
+                }
+                val result = trashService.moveToTrash(item.metadata.id)
+                if (result.isSuccess) {
+                    movedCount++
+                    auditLog(AuditEventType.PASSWORD_DELETED, "Moved password credential to trash: ${item.metadata.title}")
+                } else if (firstError == null) {
+                    firstError = result.exceptionOrNull()
+                }
             }
             clearSelection()
-            closeDetailModal()
-            _userNotice.value = "${items.size} credential(s) moved to Recently deleted."
+            if (movedCount > 0) {
+                closeDetailModal()
+            }
+            _userNotice.value = when {
+                movedCount == items.size -> "$movedCount credential(s) moved to Recently deleted."
+                movedCount > 0 -> "Moved $movedCount of ${items.size} credential(s) to Recently deleted."
+                else -> "Failed to move credential(s) to Recently deleted${firstError?.message?.let { ": $it" } ?: "."}"
+            }
         }
     }
 
     fun restoreFromTrash(items: List<VaultItemPayload.Password>) {
-        viewModelScope.launch(Dispatchers.IO) {
+        if (items.isEmpty()) return
+        viewModelScope.launch(ioDispatcher) {
+            var restoredCount = 0
+            var firstError: Throwable? = null
             items.forEach { item ->
-                trashService.restoreFromTrash(item.metadata.id)
-                auditLog(AuditEventType.PASSWORD_RESTORED, "Restored password credential from trash: ${item.metadata.title}")
+                val result = trashService.restoreFromTrash(item.metadata.id)
+                if (result.isSuccess) {
+                    restoredCount++
+                    auditLog(AuditEventType.PASSWORD_RESTORED, "Restored password credential from trash: ${item.metadata.title}")
+                } else if (firstError == null) {
+                    firstError = result.exceptionOrNull()
+                }
             }
             clearSelection()
-            _userNotice.value = "${items.size} credential(s) restored to Vault."
+            _userNotice.value = when {
+                restoredCount == items.size -> "$restoredCount credential(s) restored to Vault."
+                restoredCount > 0 -> "Restored $restoredCount of ${items.size} credential(s) to Vault."
+                else -> "Failed to restore credential(s)${firstError?.message?.let { ": $it" } ?: "."}"
+            }
         }
     }
 
     fun permanentDelete(items: List<VaultItemPayload.Password>) {
-        viewModelScope.launch(Dispatchers.IO) {
+        if (items.isEmpty()) return
+        viewModelScope.launch(ioDispatcher) {
+            var deletedCount = 0
+            var firstError: Throwable? = null
             items.forEach { item ->
-                trashService.permanentlyDelete(item.metadata.id)
-                auditLog(AuditEventType.ITEM_DELETED, "Permanently deleted password credential: ${item.metadata.title}")
+                val result = trashService.permanentlyDelete(item.metadata.id)
+                if (result.isSuccess) {
+                    deletedCount++
+                    auditLog(AuditEventType.ITEM_DELETED, "Permanently deleted password credential: ${item.metadata.title}")
+                } else if (firstError == null) {
+                    firstError = result.exceptionOrNull()
+                }
             }
             clearSelection()
-            closeDetailModal()
-            _userNotice.value = "${items.size} credential(s) permanently purged."
+            if (deletedCount > 0) {
+                closeDetailModal()
+            }
+            _userNotice.value = when {
+                deletedCount == items.size -> "$deletedCount credential(s) permanently purged."
+                deletedCount > 0 -> "Permanently purged $deletedCount of ${items.size} credential(s)."
+                else -> "Failed to permanently delete credential(s)${firstError?.message?.let { ": $it" } ?: "."}"
+            }
         }
     }
 
     fun exportSelected(items: List<VaultItemPayload.Password>) {
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(ioDispatcher) {
             var exportedCount = 0
             items.forEach { item ->
                 val result = exportService.exportItem(
@@ -608,6 +711,11 @@ class PasswordVaultViewModel(
             clearSelection()
             _userNotice.value = "Exported $exportedCount encrypted credential file(s)."
         }
+    }
+
+    override fun onCleared() {
+        closeDetailModal()
+        super.onCleared()
     }
 
     private fun auditLog(eventType: AuditEventType, description: String) {
@@ -631,7 +739,7 @@ class PasswordVaultViewModel(
             val syncCoordinator = com.example.data.webvault.WebVaultSyncCoordinator.getInstance(appContext)
             val encryptionService: EncryptionService = EncryptionServiceImpl()
             val storageService: StorageService = StorageServiceImpl(appContext)
-            val metadataService: MetadataServiceImpl = MetadataServiceImpl(vaultDao)
+            val metadataService: MetadataServiceImpl = MetadataServiceImpl(vaultDao, encryptionService)
             val integrityService: IntegrityService = IntegrityServiceImpl(storageService, metadataService)
             val trashService: TrashService = TrashServiceImpl(
                 vaultDao = vaultDao,
@@ -652,6 +760,7 @@ class PasswordVaultViewModel(
             )
 
             val securityPreferences = com.example.data.SecurityPreferences(appContext)
+            val sessionManager = SessionManager.getInstance(appContext)
 
             return PasswordVaultViewModel(
                 vaultDao = vaultDao,
@@ -663,7 +772,8 @@ class PasswordVaultViewModel(
                 auditLogService = auditLogService,
                 exportService = exportService,
                 securityPreferences = securityPreferences,
-                webVaultSyncCoordinator = syncCoordinator
+                webVaultSyncCoordinator = syncCoordinator,
+                sessionManager = sessionManager
             ) as T
         }
     }

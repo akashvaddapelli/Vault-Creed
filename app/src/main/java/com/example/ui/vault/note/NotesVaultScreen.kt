@@ -18,7 +18,10 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.ui.draw.clip
+import com.example.ui.theme.SoftDivider
+import com.example.ui.theme.pressPop3D
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -111,15 +114,24 @@ fun NotesVaultScreen(
                     )
                 },
                 navigationIcon = {
-                    IconButton(onClick = onBackClicked) {
+                    IconButton(
+                        onClick = onBackClicked,
+                        modifier = Modifier.pressPop3D(shape = CircleShape)
+                    ) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                     }
                 },
                 actions = {
-                    IconButton(onClick = { showStatsDialog = true }) {
+                    IconButton(
+                        onClick = { showStatsDialog = true },
+                        modifier = Modifier.pressPop3D(shape = CircleShape)
+                    ) {
                         Icon(Icons.Default.QueryStats, contentDescription = "Note Statistics")
                     }
-                    IconButton(onClick = { viewModel.setTrashMode(!isTrashMode) }) {
+                    IconButton(
+                        onClick = { viewModel.setTrashMode(!isTrashMode) },
+                        modifier = Modifier.pressPop3D(shape = CircleShape)
+                    ) {
                         Icon(
                             imageVector = if (isTrashMode) Icons.Default.Inventory else Icons.Default.Delete,
                             contentDescription = if (isTrashMode) "Active Notes" else "Recently deleted",
@@ -135,8 +147,12 @@ fun NotesVaultScreen(
                     // Import file FAB
                     SmallFloatingActionButton(
                         onClick = { filePicker.launch("text/*") },
+                        shape = CircleShape,
+                        elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 0.dp, pressedElevation = 0.dp),
                         containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                        modifier = Modifier.padding(bottom = 8.dp)
+                        modifier = Modifier
+                            .pressPop3D(shape = CircleShape)
+                            .padding(bottom = 8.dp)
                     ) {
                         Icon(Icons.Default.UploadFile, contentDescription = "Import Markdown/TXT")
                     }
@@ -144,8 +160,12 @@ fun NotesVaultScreen(
                     // Create new note FAB
                     FloatingActionButton(
                         onClick = { viewModel.startNewNote() },
+                        shape = CircleShape,
+                        elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 0.dp, pressedElevation = 0.dp),
                         containerColor = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.testTag("add_note_fab")
+                        modifier = Modifier
+                            .pressPop3D(shape = CircleShape)
+                            .testTag("add_note_fab")
                     ) {
                         Icon(Icons.Default.Add, contentDescription = "New Note")
                     }
@@ -165,6 +185,7 @@ fun NotesVaultScreen(
                     .fillMaxWidth()
                     .padding(8.dp),
                 shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, SoftDivider),
                 color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.3f)
             ) {
                 Row(
@@ -222,7 +243,9 @@ fun NotesVaultScreen(
                         selected = true,
                         onClick = { showSortMenu = true },
                         label = { Text(sortOption.displayName) },
-                        trailingIcon = { Icon(Icons.Default.ArrowDropDown, contentDescription = null) }
+                        trailingIcon = { Icon(Icons.Default.ArrowDropDown, contentDescription = null) },
+                        elevation = InputChipDefaults.inputChipElevation(elevation = 0.dp, pressedElevation = 0.dp),
+                        modifier = Modifier.pressPop3D(shape = RoundedCornerShape(8.dp))
                     )
                     DropdownMenu(expanded = showSortMenu, onDismissRequest = { showSortMenu = false }) {
                         NoteSortOption.values().forEach { option ->
@@ -244,7 +267,9 @@ fun NotesVaultScreen(
                         selected = true,
                         onClick = { showFilterMenu = true },
                         label = { Text(filterOption.displayName) },
-                        trailingIcon = { Icon(Icons.Default.FilterList, contentDescription = null) }
+                        trailingIcon = { Icon(Icons.Default.FilterList, contentDescription = null) },
+                        elevation = InputChipDefaults.inputChipElevation(elevation = 0.dp, pressedElevation = 0.dp),
+                        modifier = Modifier.pressPop3D(shape = RoundedCornerShape(8.dp))
                     )
                     DropdownMenu(expanded = showFilterMenu, onDismissRequest = { showFilterMenu = false }) {
                         NoteFilterOption.values().forEach { option ->

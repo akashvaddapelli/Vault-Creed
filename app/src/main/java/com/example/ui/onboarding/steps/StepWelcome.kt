@@ -54,13 +54,13 @@ fun StepWelcome(
                     modifier = Modifier
                         .size(96.dp)
                         .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primary),
+                        .background(com.example.ui.theme.GoldSecurity.copy(alpha = 0.2f)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Default.Shield,
                         contentDescription = "Security Shield Icon",
-                        tint = MaterialTheme.colorScheme.onPrimary,
+                        tint = com.example.ui.theme.GoldSecurity,
                         modifier = Modifier.size(54.dp)
                     )
                 }
@@ -68,18 +68,18 @@ fun StepWelcome(
                 Spacer(modifier = Modifier.height(24.dp))
 
                 Text(
-                    text = "Android Helper",
+                    text = "Vault Creed",
                     style = MaterialTheme.typography.headlineLarge.copy(
                         fontWeight = FontWeight.Bold,
                         fontSize = 32.sp
                     ),
-                    color = MaterialTheme.colorScheme.onSurface
+                    color = com.example.ui.theme.MaroonBrand
                 )
 
                 Text(
                     text = "Vault Protection Engine",
                     style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.primary
+                    color = com.example.ui.theme.GoldSecurity
                 )
             }
         }
@@ -99,14 +99,14 @@ fun StepWelcome(
                 Icon(
                     imageVector = Icons.Default.Lock,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
+                    tint = com.example.ui.theme.GoldSecurity,
                     modifier = Modifier
                         .size(28.dp)
                         .padding(end = 8.dp)
                 )
 
                 Text(
-                    text = "Android Helper securely protects your personal files, documents, passwords, notes, and media using layered authentication and encrypted storage.",
+                    text = "Vault Creed securely protects your personal files, documents, passwords, notes, and media using layered authentication and encrypted storage.",
                     style = MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     lineHeight = 22.sp
@@ -125,7 +125,8 @@ fun StepWelcome(
                 .testTag("get_started_button"),
             shape = RoundedCornerShape(16.dp),
             colors = ButtonDefaults.buttonColors(
-                containerColor = MaterialTheme.colorScheme.primary
+                containerColor = com.example.ui.theme.LightSaffron,
+                contentColor = com.example.ui.theme.CharcoalText
             )
         ) {
             Text(

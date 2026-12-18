@@ -2,6 +2,9 @@ package com.example
 
 import android.content.Context
 import android.graphics.Bitmap
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.viewModelScope
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.model.BaseVaultItem
@@ -20,6 +23,7 @@ import com.example.ui.vault.BoundedImageDecoder
 import com.example.ui.vault.email.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
@@ -28,6 +32,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -62,6 +67,17 @@ class EmailAttachmentViewerTest {
     private lateinit var sessionManager: SessionManager
     private lateinit var viewModel: EmailVaultViewModel
     private lateinit var vaultRoot: File
+    private val testDispatcher = UnconfinedTestDispatcher()
+    private val viewModelStores = mutableListOf<ViewModelStore>()
+    private val trackedViewModelJobs = mutableListOf<Job>()
+
+    private fun <T : ViewModel> trackViewModel(vm: T): T {
+        vm.viewModelScope.coroutineContext[Job]?.let { trackedViewModelJobs.add(it) }
+        val store = ViewModelStore()
+        store.put(UUID.randomUUID().toString(), vm)
+        viewModelStores.add(store)
+        return vm
+    }
 
     private class FakeEncryptionService(
         private val key: SecretKey = SecretKeySpec(ByteArray(32) { 0x42 }, "AES")
@@ -112,7 +128,7 @@ class EmailAttachmentViewerTest {
 
     @Before
     fun setUp() {
-        Dispatchers.setMain(UnconfinedTestDispatcher())
+        Dispatchers.setMain(testDispatcher)
         context = ApplicationProvider.getApplicationContext()
         vaultRoot = File(context.filesDir, "vault")
         vaultRoot.deleteRecursively()
@@ -152,29 +168,45 @@ class EmailAttachmentViewerTest {
         sessionManager.startApplicationSession()
         sessionManager.startVaultSession()
 
-        viewModel = EmailVaultViewModel(
-            emailImportService = emailImportService,
-            storageRepository = storageRepository,
-            vaultDao = vaultDao,
-            metadataService = metadataService,
-            storageService = storageService,
-            trashService = trashService,
-            exportService = exportService,
-            encryptionService = fakeEncryptionService,
-            integrityService = integrityService,
-            auditLogService = auditLogService,
-            sessionManager = sessionManager,
-            securityPreferences = null
+        viewModel = trackViewModel(
+            EmailVaultViewModel(
+                emailImportService = emailImportService,
+                storageRepository = storageRepository,
+                vaultDao = vaultDao,
+                metadataService = metadataService,
+                storageService = storageService,
+                trashService = trashService,
+                exportService = exportService,
+                encryptionService = fakeEncryptionService,
+                integrityService = integrityService,
+                auditLogService = auditLogService,
+                sessionManager = sessionManager,
+                securityPreferences = null,
+                ioDispatcher = testDispatcher,
+                defaultDispatcher = testDispatcher
+            )
         )
     }
 
     @After
     fun tearDown() {
-        if (::db.isInitialized) {
-            db.close()
+        try {
+            viewModelStores.forEach { runCatching { it.clear() } }
+            viewModelStores.clear()
+            val jobs = trackedViewModelJobs.toList()
+            trackedViewModelJobs.clear()
+            runBlocking {
+                withTimeout(5_000L) {
+                    jobs.forEach { it.join() }
+                }
+            }
+            if (::db.isInitialized) {
+                db.close()
+            }
+            vaultRoot.deleteRecursively()
+        } finally {
+            Dispatchers.resetMain()
         }
-        vaultRoot.deleteRecursively()
-        Dispatchers.resetMain()
     }
 
     private suspend fun waitUntil(timeoutMs: Long = 3000L, condition: () -> Boolean) {
@@ -660,19 +692,23 @@ class EmailAttachmentViewerTest {
         val observations = mutableListOf<Pair<String, Boolean>>()
 
         // 1. TextPreview + ImagePreview VM
-        val vm = EmailVaultViewModel(
-            emailImportService = emailImportService,
-            storageRepository = trackingRepo,
-            vaultDao = db.vaultDao(),
-            metadataService = metadataService,
-            storageService = storageService,
-            trashService = trashService,
-            exportService = exportService,
-            encryptionService = trackingEncryption,
-            integrityService = integrityService,
-            auditLogService = auditLogService,
-            sessionManager = sessionManager,
-            securityPreferences = null
+        val vm = trackViewModel(
+            EmailVaultViewModel(
+                emailImportService = emailImportService,
+                storageRepository = trackingRepo,
+                vaultDao = db.vaultDao(),
+                metadataService = metadataService,
+                storageService = storageService,
+                trashService = trashService,
+                exportService = exportService,
+                encryptionService = trackingEncryption,
+                integrityService = integrityService,
+                auditLogService = auditLogService,
+                sessionManager = sessionManager,
+                securityPreferences = null,
+                ioDispatcher = testDispatcher,
+                defaultDispatcher = testDispatcher
+            )
         )
         val collectorJob = launch(Dispatchers.Unconfined) {
             vm.activeAttachmentState.onEach { state ->
@@ -697,30 +733,34 @@ class EmailAttachmentViewerTest {
         collectorJob.cancel()
 
         // 2. Image Error (OOM) ordering
-        val oomVm = EmailVaultViewModel(
-            emailImportService = emailImportService,
-            storageRepository = trackingRepo,
-            vaultDao = db.vaultDao(),
-            metadataService = metadataService,
-            storageService = storageService,
-            trashService = trashService,
-            exportService = exportService,
-            encryptionService = trackingEncryption,
-            integrityService = integrityService,
-            auditLogService = auditLogService,
-            sessionManager = sessionManager,
-            securityPreferences = null,
-            imageDecoder = { bytes, maxDim ->
-                BoundedImageDecoder.decodeByteArrayBounded(bytes, maxDim) { _, opts ->
-                    if (opts.inJustDecodeBounds) {
-                        opts.outWidth = 2048
-                        opts.outHeight = 2048
-                        null
-                    } else {
-                        throw OutOfMemoryError("Simulated OOM")
+        val oomVm = trackViewModel(
+            EmailVaultViewModel(
+                emailImportService = emailImportService,
+                storageRepository = trackingRepo,
+                vaultDao = db.vaultDao(),
+                metadataService = metadataService,
+                storageService = storageService,
+                trashService = trashService,
+                exportService = exportService,
+                encryptionService = trackingEncryption,
+                integrityService = integrityService,
+                auditLogService = auditLogService,
+                sessionManager = sessionManager,
+                securityPreferences = null,
+                imageDecoder = { bytes, maxDim ->
+                    BoundedImageDecoder.decodeByteArrayBounded(bytes, maxDim) { _, opts ->
+                        if (opts.inJustDecodeBounds) {
+                            opts.outWidth = 2048
+                            opts.outHeight = 2048
+                            null
+                        } else {
+                            throw OutOfMemoryError("Simulated OOM")
+                        }
                     }
-                }
-            }
+                },
+                ioDispatcher = testDispatcher,
+                defaultDispatcher = testDispatcher
+            )
         )
         val oomCollectorJob = launch(Dispatchers.Unconfined) {
             oomVm.activeAttachmentState.onEach { state ->

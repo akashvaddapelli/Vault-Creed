@@ -1,9 +1,11 @@
 package com.example.ui.vault.email
 
 import android.graphics.Bitmap
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
@@ -33,6 +35,8 @@ import com.example.data.vault.email.model.EmailAttachment
 import com.example.security.EnforceSecureWindowFlag
 import com.example.security.SessionManager
 import com.example.security.refreshVaultSessionOnInteraction
+import com.example.ui.theme.SoftDivider
+import com.example.ui.theme.pressPop3D
 import java.util.Locale
 
 const val MAX_PREVIEW_TEXT_BYTES = 512 * 1024 // 512 KiB
@@ -140,7 +144,9 @@ fun SecureEmailAttachmentViewer(
                     navigationIcon = {
                         IconButton(
                             onClick = onDismiss,
-                            modifier = Modifier.testTag("attachment_viewer_close_button")
+                            modifier = Modifier
+                                .pressPop3D(shape = CircleShape)
+                                .testTag("attachment_viewer_close_button")
                         ) {
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Close Viewer")
                         }
@@ -148,7 +154,9 @@ fun SecureEmailAttachmentViewer(
                     actions = {
                         IconButton(
                             onClick = onDismiss,
-                            modifier = Modifier.testTag("attachment_viewer_dismiss_button")
+                            modifier = Modifier
+                                .pressPop3D(shape = CircleShape)
+                                .testTag("attachment_viewer_dismiss_button")
                         ) {
                             Icon(Icons.Default.Close, contentDescription = "Close")
                         }
@@ -189,6 +197,7 @@ fun SecureEmailAttachmentViewer(
                                 Surface(
                                     color = MaterialTheme.colorScheme.tertiaryContainer,
                                     shape = RoundedCornerShape(8.dp),
+                                    border = BorderStroke(1.dp, SoftDivider),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(bottom = 8.dp)
@@ -203,7 +212,8 @@ fun SecureEmailAttachmentViewer(
                             }
                             Surface(
                                 shape = RoundedCornerShape(8.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, SoftDivider),
                                 modifier = Modifier.fillMaxSize()
                             ) {
                                 SelectionContainer {
@@ -246,8 +256,10 @@ fun SecureEmailAttachmentViewer(
                         ) {
                             Card(
                                 colors = CardDefaults.cardColors(
-                                    containerColor = MaterialTheme.colorScheme.surfaceVariant
+                                    containerColor = MaterialTheme.colorScheme.surface
                                 ),
+                                elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+                                border = BorderStroke(1.dp, SoftDivider),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("attachment_viewer_unsupported")
@@ -297,6 +309,8 @@ fun SecureEmailAttachmentViewer(
                                 colors = CardDefaults.cardColors(
                                     containerColor = MaterialTheme.colorScheme.errorContainer
                                 ),
+                                elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.3f)),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("attachment_viewer_error")

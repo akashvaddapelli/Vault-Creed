@@ -31,6 +31,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.ai.SecurityPostureReport
 import com.example.data.ai.SecurityRecommendation
+import com.example.ui.theme.SoftDivider
+import com.example.ui.theme.pressPop3D
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -86,7 +88,7 @@ fun AiAssistantScreen(
                     IconButton(
                         onClick = onBackClicked,
                         modifier = Modifier
-                            .minimumInteractiveComponentSize()
+                            .pressPop3D(shape = CircleShape)
                             .testTag("ai_back_button")
                     ) {
                         Icon(
@@ -100,7 +102,7 @@ fun AiAssistantScreen(
                         onClick = { viewModel.clearConversation() },
                         enabled = messages.isNotEmpty() && !isBusy,
                         modifier = Modifier
-                            .minimumInteractiveComponentSize()
+                            .pressPop3D(shape = CircleShape, enabled = messages.isNotEmpty() && !isBusy)
                             .testTag("ai_clear_chat_button")
                     ) {
                         Icon(
@@ -113,8 +115,10 @@ fun AiAssistantScreen(
         },
         bottomBar = {
             Surface(
-                tonalElevation = 3.dp,
-                color = MaterialTheme.colorScheme.surface
+                tonalElevation = 0.dp,
+                shadowElevation = 0.dp,
+                border = BorderStroke(1.dp, SoftDivider),
+                color = MaterialTheme.colorScheme.background
             ) {
                 Row(
                     modifier = Modifier
@@ -154,6 +158,7 @@ fun AiAssistantScreen(
                         enabled = inputText.isNotBlank() && !isBusy,
                         modifier = Modifier
                             .size(48.dp)
+                            .pressPop3D(shape = CircleShape, enabled = inputText.isNotBlank() && !isBusy)
                             .testTag("ai_send_button")
                     ) {
                         Icon(
@@ -203,10 +208,12 @@ fun AiAssistantScreen(
                     Button(
                         onClick = { viewModel.runSecurityPostureCheck() },
                         enabled = postureState !is PostureUiState.Loading,
+                        elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp, pressedElevation = 0.dp),
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 48.dp)
+                            .pressPop3D(shape = RoundedCornerShape(12.dp), enabled = postureState !is PostureUiState.Loading)
                             .testTag("ai_posture_check_button")
                     ) {
                         if (postureState is PostureUiState.Loading) {
@@ -294,7 +301,10 @@ fun AiAssistantScreen(
                             SuggestionChip(
                                 onClick = { viewModel.sendMessage(prompt) },
                                 label = { Text(prompt) },
-                                modifier = Modifier.testTag("ai_suggestion_chip")
+                                elevation = SuggestionChipDefaults.suggestionChipElevation(elevation = 0.dp, pressedElevation = 0.dp),
+                                modifier = Modifier
+                                    .pressPop3D(shape = RoundedCornerShape(8.dp))
+                                    .testTag("ai_suggestion_chip")
                             )
                         }
                     }
@@ -399,12 +409,15 @@ private fun PostureReportCard(
     report: SecurityPostureReport,
     onDismiss: () -> Unit
 ) {
-    ElevatedCard(
+    Card(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 6.dp)
             .testTag("ai_posture_report_card"),
-        shape = RoundedCornerShape(16.dp)
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, SoftDivider),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp, pressedElevation = 0.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
         Column(
             modifier = Modifier.padding(14.dp),
@@ -432,7 +445,7 @@ private fun PostureReportCard(
                 }
                 IconButton(
                     onClick = onDismiss,
-                    modifier = Modifier.minimumInteractiveComponentSize()
+                    modifier = Modifier.pressPop3D(shape = CircleShape)
                 ) {
                     Icon(Icons.Default.Close, contentDescription = "Dismiss report")
                 }
@@ -455,6 +468,7 @@ private fun PostureReportCard(
 private fun RecommendationRow(rec: SecurityRecommendation) {
     Surface(
         shape = RoundedCornerShape(10.dp),
+        border = BorderStroke(1.dp, SoftDivider),
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
         modifier = Modifier.fillMaxWidth()
     ) {
@@ -471,7 +485,9 @@ private fun RecommendationRow(rec: SecurityRecommendation) {
                 )
                 AssistChip(
                     onClick = {},
-                    label = { Text(rec.priority, style = MaterialTheme.typography.labelSmall) }
+                    elevation = AssistChipDefaults.assistChipElevation(elevation = 0.dp, pressedElevation = 0.dp),
+                    label = { Text(rec.priority, style = MaterialTheme.typography.labelSmall) },
+                    modifier = Modifier.pressPop3D(shape = RoundedCornerShape(8.dp))
                 )
             }
             Text(
@@ -514,7 +530,7 @@ private fun AiErrorBanner(
             )
             TextButton(
                 onClick = onRetry,
-                modifier = Modifier.minimumInteractiveComponentSize()
+                modifier = Modifier.pressPop3D(shape = RoundedCornerShape(14.dp))
             ) {
                 Text("Retry", color = MaterialTheme.colorScheme.onErrorContainer)
             }

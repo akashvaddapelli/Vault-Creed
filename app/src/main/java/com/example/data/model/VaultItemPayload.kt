@@ -76,7 +76,8 @@ sealed interface VaultItemPayload {
         val categoryName: String = "Personal",
         val collectionsJson: String = "[]",
         val expiryIntervalDays: Long = 0L,
-        val historyJson: String = "[]"
+        val historyJson: String = "[]",
+        val encryptedSensitiveFields: String = ""
     ) : VaultItemPayload
 
     data class Note(
@@ -92,7 +93,8 @@ sealed interface VaultItemPayload {
         val accountName: String = "",
         val provider: String = "Generic IMAP/SMTP",
         val recoveryEmail: String = "",
-        val threadCount: Int = 1
+        val threadCount: Int = 1,
+        val encryptedSensitiveFields: String = ""
     ) : VaultItemPayload
 
     data class Generic(

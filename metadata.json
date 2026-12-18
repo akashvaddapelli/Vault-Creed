@@ -1,6 +1,6 @@
 {
-  "name": "Android Helper",
-  "description": "Secure first-time onboarding for Android Helper",
+  "name": "Vault Creed",
+  "description": "Secure first-time onboarding and encrypted vaults for Vault Creed",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

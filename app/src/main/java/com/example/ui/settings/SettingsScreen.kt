@@ -2,10 +2,12 @@ package com.example.ui.settings
 
 import android.widget.Toast
 import androidx.compose.animation.*
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -28,6 +30,8 @@ import androidx.compose.ui.unit.sp
 import com.example.data.webvault.WebVaultSecretSanitizer
 import com.example.data.webvault.WebVaultSyncCoordinator
 import com.example.domain.PinValidator
+import com.example.ui.theme.SoftDivider
+import com.example.ui.theme.pressPop3D
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -76,7 +80,10 @@ fun SettingsScreen(
             CenterAlignedTopAppBar(
                 title = { Text("Settings & Privacy", fontWeight = FontWeight.Bold) },
                 navigationIcon = {
-                    IconButton(onClick = onBackClicked) {
+                    IconButton(
+                        onClick = onBackClicked,
+                        modifier = Modifier.pressPop3D(shape = CircleShape)
+                    ) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                     }
                 }
@@ -255,6 +262,7 @@ fun SettingsScreen(
             if (!webVaultSyncState.hasApiKey) {
                 Surface(
                     shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, SoftDivider),
                     color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -272,7 +280,8 @@ fun SettingsScreen(
 
             Surface(
                 shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                border = BorderStroke(1.dp, SoftDivider),
+                color = MaterialTheme.colorScheme.surface,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
@@ -301,11 +310,17 @@ fun SettingsScreen(
                         Text(
                             text = when {
                                 webVaultSyncState.isSyncing -> "Syncing..."
+                                webVaultSyncState.isConnected && webVaultSyncState.isPausedForDriveReconnect ->
+                                    "Paused — Drive needs reconnecting"
                                 webVaultSyncState.isConnected -> "Connected"
                                 else -> "Not connected"
                             },
                             style = MaterialTheme.typography.bodyMedium,
-                            color = if (webVaultSyncState.isConnected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = when {
+                                webVaultSyncState.isPausedForDriveReconnect -> MaterialTheme.colorScheme.error
+                                webVaultSyncState.isConnected -> MaterialTheme.colorScheme.primary
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                            },
                             modifier = Modifier.testTag("webvault_sync_status_text")
                         )
                     }
@@ -388,6 +403,8 @@ fun SettingsScreen(
                     }
 
                     val statusNotice = when {
+                        webVaultSyncState.isPausedForDriveReconnect ->
+                            WebVaultSyncCoordinator.DRIVE_RECONNECT_MESSAGE
                         webVaultSyncState.waitingServerUpdateCount > 0 ->
                             WebVaultSyncCoordinator.WAITING_SERVER_UPDATE_MESSAGE
                         !webVaultSyncState.lastError.isNullOrBlank() ->
@@ -411,8 +428,11 @@ fun SettingsScreen(
                             Button(
                                 onClick = { showWebVaultConnectDialog = true },
                                 enabled = webVaultSyncState.hasApiKey && !webVaultSyncState.isSyncing,
+                                elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp, pressedElevation = 0.dp),
                                 shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.testTag("webvault_connect_btn")
+                                modifier = Modifier
+                                    .pressPop3D(shape = RoundedCornerShape(12.dp), enabled = webVaultSyncState.hasApiKey && !webVaultSyncState.isSyncing)
+                                    .testTag("webvault_connect_btn")
                             ) {
                                 Text("Connect")
                             }
@@ -420,16 +440,22 @@ fun SettingsScreen(
                             OutlinedButton(
                                 onClick = { viewModel.disconnectWebVault() },
                                 enabled = !webVaultSyncState.isSyncing,
+                                border = BorderStroke(1.dp, SoftDivider),
                                 shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.testTag("webvault_disconnect_btn")
+                                modifier = Modifier
+                                    .pressPop3D(shape = RoundedCornerShape(12.dp), enabled = !webVaultSyncState.isSyncing)
+                                    .testTag("webvault_disconnect_btn")
                             ) {
                                 Text("Disconnect")
                             }
                             Button(
                                 onClick = { viewModel.syncWebVaultNow() },
                                 enabled = !webVaultSyncState.isSyncing,
+                                elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp, pressedElevation = 0.dp),
                                 shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.testTag("webvault_sync_now_btn")
+                                modifier = Modifier
+                                    .pressPop3D(shape = RoundedCornerShape(12.dp), enabled = !webVaultSyncState.isSyncing)
+                                    .testTag("webvault_sync_now_btn")
                             ) {
                                 Text(if (webVaultSyncState.isSyncing) "Syncing..." else "Sync now")
                             }
@@ -457,6 +483,8 @@ fun SettingsScreen(
 
         AlertDialog(
             onDismissRequest = { closeAndClearPinDialog() },
+            containerColor = MaterialTheme.colorScheme.background,
+            tonalElevation = 0.dp,
             title = { Text("Change Vault PIN", fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -515,7 +543,10 @@ fun SettingsScreen(
             },
             confirmButton = {
                 Button(
-                    modifier = Modifier.testTag("settings_save_pin_button"),
+                    elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp, pressedElevation = 0.dp),
+                    modifier = Modifier
+                        .pressPop3D(shape = RoundedCornerShape(14.dp))
+                        .testTag("settings_save_pin_button"),
                     onClick = {
                         val valErr = PinValidator.getPinError(newPin)
                         val confErr = PinValidator.getConfirmPinError(newPin, confirmPin)
@@ -540,7 +571,9 @@ fun SettingsScreen(
             },
             dismissButton = {
                 TextButton(
-                    modifier = Modifier.testTag("settings_cancel_pin_button"),
+                    modifier = Modifier
+                        .pressPop3D(shape = RoundedCornerShape(14.dp))
+                        .testTag("settings_cancel_pin_button"),
                     onClick = { closeAndClearPinDialog() }
                 ) {
                     Text("Cancel")
@@ -562,6 +595,8 @@ fun SettingsScreen(
 
         AlertDialog(
             onDismissRequest = { closeRecoveryPinDialog() },
+            containerColor = MaterialTheme.colorScheme.background,
+            tonalElevation = 0.dp,
             title = { Text("Verify Vault PIN", fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -597,7 +632,10 @@ fun SettingsScreen(
             },
             confirmButton = {
                 Button(
-                    modifier = Modifier.testTag("settings_recovery_pin_confirm_button"),
+                    elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp, pressedElevation = 0.dp),
+                    modifier = Modifier
+                        .pressPop3D(shape = RoundedCornerShape(14.dp))
+                        .testTag("settings_recovery_pin_confirm_button"),
                     onClick = {
                         val res = viewModel.regenerateRecoveryCodes(recoveryVaultPin)
                         if (res.isSuccess) {
@@ -614,7 +652,8 @@ fun SettingsScreen(
             },
             dismissButton = {
                 TextButton(
-                    onClick = { closeRecoveryPinDialog() }
+                    onClick = { closeRecoveryPinDialog() },
+                    modifier = Modifier.pressPop3D(shape = RoundedCornerShape(14.dp))
                 ) {
                     Text("Cancel")
                 }
@@ -629,6 +668,8 @@ fun SettingsScreen(
                 generatedCodes = emptyList()
                 showDisplayCodesDialog = false
             },
+            containerColor = MaterialTheme.colorScheme.background,
+            tonalElevation = 0.dp,
             title = { Text("New Recovery Codes", fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -640,7 +681,8 @@ fun SettingsScreen(
 
                     Surface(
                         shape = RoundedCornerShape(8.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                        border = BorderStroke(1.dp, SoftDivider),
+                        color = MaterialTheme.colorScheme.surface,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
@@ -662,7 +704,10 @@ fun SettingsScreen(
             },
             confirmButton = {
                 Button(
-                    modifier = Modifier.testTag("settings_recovery_codes_done_button"),
+                    elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp, pressedElevation = 0.dp),
+                    modifier = Modifier
+                        .pressPop3D(shape = RoundedCornerShape(14.dp))
+                        .testTag("settings_recovery_codes_done_button"),
                     onClick = {
                         generatedCodes = emptyList()
                         showDisplayCodesDialog = false
@@ -692,6 +737,8 @@ fun SettingsScreen(
 
         AlertDialog(
             onDismissRequest = { if (!isStorageOperationActive) showBackupDialog = false },
+            containerColor = MaterialTheme.colorScheme.background,
+            tonalElevation = 0.dp,
             title = { Text("Export Secure Backup", fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -709,6 +756,8 @@ fun SettingsScreen(
             confirmButton = {
                 Button(
                     enabled = !isStorageOperationActive,
+                    elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp, pressedElevation = 0.dp),
+                    modifier = Modifier.pressPop3D(shape = RoundedCornerShape(14.dp), enabled = !isStorageOperationActive),
                     onClick = {
                         val backupDir = File(context.getExternalFilesDir(null), "backups")
                         val backupFile = File(backupDir, "secure_vault_backup_${System.currentTimeMillis()}.zip")
@@ -728,6 +777,7 @@ fun SettingsScreen(
             dismissButton = {
                 TextButton(
                     enabled = !isStorageOperationActive,
+                    modifier = Modifier.pressPop3D(shape = RoundedCornerShape(14.dp), enabled = !isStorageOperationActive),
                     onClick = { showBackupDialog = false }
                 ) {
                     Text("Cancel")
@@ -751,6 +801,8 @@ fun SettingsScreen(
 
         AlertDialog(
             onDismissRequest = { if (!isStorageOperationActive) showRestoreDialog = false },
+            containerColor = MaterialTheme.colorScheme.background,
+            tonalElevation = 0.dp,
             title = { Text("Import & Restore Vault", fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -763,6 +815,8 @@ fun SettingsScreen(
                         Box {
                             OutlinedButton(
                                 enabled = !isStorageOperationActive,
+                                border = BorderStroke(1.dp, SoftDivider),
+                                modifier = Modifier.pressPop3D(shape = RoundedCornerShape(14.dp), enabled = !isStorageOperationActive),
                                 onClick = { showFilesDropdown = true }
                             ) {
                                 Text(selectedFileName ?: "Choose Backup File")
@@ -795,7 +849,10 @@ fun SettingsScreen(
             confirmButton = {
                 Button(
                     enabled = selectedFileName != null && !isStorageOperationActive,
-                    modifier = Modifier.testTag("restore_confirm_button"),
+                    elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp, pressedElevation = 0.dp),
+                    modifier = Modifier
+                        .pressPop3D(shape = RoundedCornerShape(14.dp), enabled = selectedFileName != null && !isStorageOperationActive)
+                        .testTag("restore_confirm_button"),
                     onClick = {
                         val fileName = selectedFileName ?: return@Button
                         val backupDir = File(context.getExternalFilesDir(null), "backups")
@@ -821,7 +878,9 @@ fun SettingsScreen(
             dismissButton = {
                 TextButton(
                     enabled = !isStorageOperationActive,
-                    modifier = Modifier.testTag("restore_cancel_button"),
+                    modifier = Modifier
+                        .pressPop3D(shape = RoundedCornerShape(14.dp), enabled = !isStorageOperationActive)
+                        .testTag("restore_cancel_button"),
                     onClick = { showRestoreDialog = false }
                 ) {
                     Text("Cancel")
@@ -848,6 +907,8 @@ fun SettingsScreen(
 
         AlertDialog(
             onDismissRequest = { if (!isConnecting) closeAndClearConnectDialog() },
+            containerColor = MaterialTheme.colorScheme.background,
+            tonalElevation = 0.dp,
             title = { Text("Connect Website Drive sync", fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -910,7 +971,13 @@ fun SettingsScreen(
             confirmButton = {
                 Button(
                     enabled = !isConnecting && accountEmail.isNotBlank() && accountPassword.isNotEmpty() && vaultPassphrase.isNotEmpty(),
-                    modifier = Modifier.testTag("webvault_connect_submit_btn"),
+                    elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp, pressedElevation = 0.dp),
+                    modifier = Modifier
+                        .pressPop3D(
+                            shape = RoundedCornerShape(14.dp),
+                            enabled = !isConnecting && accountEmail.isNotBlank() && accountPassword.isNotEmpty() && vaultPassphrase.isNotEmpty()
+                        )
+                        .testTag("webvault_connect_submit_btn"),
                     onClick = {
                         isConnecting = true
                         connectError = null
@@ -942,7 +1009,9 @@ fun SettingsScreen(
             dismissButton = {
                 TextButton(
                     enabled = !isConnecting,
-                    modifier = Modifier.testTag("webvault_connect_cancel_btn"),
+                    modifier = Modifier
+                        .pressPop3D(shape = RoundedCornerShape(14.dp), enabled = !isConnecting)
+                        .testTag("webvault_connect_cancel_btn"),
                     onClick = { closeAndClearConnectDialog() }
                 ) {
                     Text("Cancel")
@@ -1010,7 +1079,10 @@ fun <T> SettingsDropdownRow(
             Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Box {
-            TextButton(onClick = { expanded = true }) {
+            TextButton(
+                onClick = { expanded = true },
+                modifier = Modifier.pressPop3D(shape = RoundedCornerShape(12.dp))
+            ) {
                 Text(currentValueName)
                 Icon(Icons.Default.ArrowDropDown, contentDescription = null)
             }
@@ -1050,7 +1122,10 @@ fun SettingsActionRow(
         Button(
             onClick = onClick,
             enabled = enabled,
-            modifier = Modifier.testTag(testTag),
+            elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp, pressedElevation = 0.dp),
+            modifier = Modifier
+                .pressPop3D(shape = RoundedCornerShape(12.dp), enabled = enabled)
+                .testTag(testTag),
             shape = RoundedCornerShape(12.dp)
         ) {
             Text(actionLabel)

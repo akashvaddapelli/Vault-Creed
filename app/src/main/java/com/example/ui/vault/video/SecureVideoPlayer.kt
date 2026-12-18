@@ -44,6 +44,7 @@ import com.example.data.storage.model.AuditEventType
 import com.example.data.storage.model.AuditLogSeverity
 import com.example.security.EnforceSecureWindowFlag
 import com.example.security.SessionManager
+import com.example.ui.theme.pressPop3D
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -271,7 +272,9 @@ fun SecureVideoPlayer(
                     ) {
                         IconButton(
                             onClick = onClose,
-                            modifier = Modifier.testTag("video_player_back_button")
+                            modifier = Modifier
+                                .pressPop3D(shape = CircleShape)
+                                .testTag("video_player_back_button")
                         ) {
                             Icon(imageVector = Icons.Default.ArrowBack, contentDescription = "Close Player", tint = Color.White)
                         }
@@ -292,7 +295,10 @@ fun SecureVideoPlayer(
                     }
 
                     Row {
-                        IconButton(onClick = onExportRequested) {
+                        IconButton(
+                            onClick = onExportRequested,
+                            modifier = Modifier.pressPop3D(shape = CircleShape)
+                        ) {
                             Icon(imageVector = Icons.Default.Download, contentDescription = "Export Video", tint = Color.White)
                         }
                     }
@@ -319,6 +325,7 @@ fun SecureVideoPlayer(
                         },
                         modifier = Modifier
                             .size(52.dp)
+                            .pressPop3D(shape = CircleShape)
                             .background(Color.White.copy(alpha = 0.2f), CircleShape)
                             .testTag("video_rewind_10s")
                     ) {
@@ -331,6 +338,7 @@ fun SecureVideoPlayer(
                         },
                         modifier = Modifier
                             .size(68.dp)
+                            .pressPop3D(shape = CircleShape)
                             .background(MaterialTheme.colorScheme.primary, CircleShape)
                             .testTag("video_play_pause_toggle")
                     ) {
@@ -357,6 +365,7 @@ fun SecureVideoPlayer(
                         },
                         modifier = Modifier
                             .size(52.dp)
+                            .pressPop3D(shape = CircleShape)
                             .background(Color.White.copy(alpha = 0.2f), CircleShape)
                             .testTag("video_fast_forward_10s")
                     ) {
@@ -388,10 +397,13 @@ fun SecureVideoPlayer(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             // Mute Toggle
-                            IconButton(onClick = {
-                                isMuted = !isMuted
-                                exoPlayer.volume = if (isMuted) 0f else 1f
-                            }) {
+                            IconButton(
+                                onClick = {
+                                    isMuted = !isMuted
+                                    exoPlayer.volume = if (isMuted) 0f else 1f
+                                },
+                                modifier = Modifier.pressPop3D(shape = CircleShape)
+                            ) {
                                 Icon(
                                     imageVector = if (isMuted) Icons.Default.VolumeOff else Icons.Default.VolumeUp,
                                     contentDescription = "Mute Toggle",
@@ -400,10 +412,13 @@ fun SecureVideoPlayer(
                             }
 
                             // Repeat / Loop Toggle
-                            IconButton(onClick = {
-                                isLooping = !isLooping
-                                exoPlayer.repeatMode = if (isLooping) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
-                            }) {
+                            IconButton(
+                                onClick = {
+                                    isLooping = !isLooping
+                                    exoPlayer.repeatMode = if (isLooping) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+                                },
+                                modifier = Modifier.pressPop3D(shape = CircleShape)
+                            ) {
                                 Icon(
                                     imageVector = Icons.Default.Repeat,
                                     contentDescription = "Loop Toggle",
@@ -413,7 +428,10 @@ fun SecureVideoPlayer(
 
                             // Aspect Ratio Scaling Dropdown
                             Box {
-                                IconButton(onClick = { isScaleMenuExpanded = true }) {
+                                IconButton(
+                                    onClick = { isScaleMenuExpanded = true },
+                                    modifier = Modifier.pressPop3D(shape = CircleShape)
+                                ) {
                                     Icon(imageVector = Icons.Default.AspectRatio, contentDescription = "Aspect Ratio", tint = Color.White)
                                 }
                                 DropdownMenu(
@@ -441,7 +459,9 @@ fun SecureVideoPlayer(
                             Box {
                                 TextButton(
                                     onClick = { isSpeedMenuExpanded = true },
-                                    modifier = Modifier.testTag("video_speed_button")
+                                    modifier = Modifier
+                                        .pressPop3D(shape = RoundedCornerShape(12.dp))
+                                        .testTag("video_speed_button")
                                 ) {
                                     Text("${playbackSpeed}x", color = Color.White, fontWeight = FontWeight.Bold)
                                 }

@@ -80,6 +80,9 @@ interface AuditLogDao {
 
 @Dao
 interface WebVaultSyncJobDao {
+    @Query("SELECT * FROM webvault_sync_jobs ORDER BY createdAt ASC")
+    suspend fun getAllJobsSync(): List<WebVaultSyncJobEntity>
+
     @Query("SELECT * FROM webvault_sync_jobs WHERE status IN ('PENDING', 'IN_PROGRESS', 'FAILED', 'WAITING_SERVER_UPDATE') ORDER BY createdAt ASC")
     suspend fun getActiveJobsSync(): List<WebVaultSyncJobEntity>
 

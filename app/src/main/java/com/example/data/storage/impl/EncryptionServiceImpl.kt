@@ -24,6 +24,9 @@ class EncryptionServiceImpl : EncryptionService {
         private const val GCM_IV_LENGTH_BYTES = 12
         private const val GCM_TAG_LENGTH_BITS = 128
         private const val CURRENT_SECURITY_PROFILE_VERSION = 1
+
+        @Volatile
+        private var softwareFallbackKey: SecretKey? = null
     }
 
     private val keyStore: KeyStore? = try {
@@ -33,8 +36,6 @@ class EncryptionServiceImpl : EncryptionService {
     } catch (_: Exception) {
         null
     }
-
-    private var softwareFallbackKey: SecretKey? = null
 
     @Synchronized
     private fun getOrCreateMasterKey(version: Int = CURRENT_SECURITY_PROFILE_VERSION): SecretKey {

@@ -378,7 +378,7 @@ class SessionLockAndBackNavRegressionTest {
         assertEquals(4_000L, sessionManager.remainingVaultSessionMillis(10))
 
         // Real pointer press on VaultHomeScreen refreshes remaining back to full 10s
-        composeTestRule.onNodeWithText("Encrypted Vault").performTouchInput {
+        composeTestRule.onNodeWithText("Vault Creed").performTouchInput {
             click()
         }
         composeTestRule.waitForIdle()
@@ -386,7 +386,7 @@ class SessionLockAndBackNavRegressionTest {
 
         // Advance past expiry (11s idle) -> expired session must NOT refresh on touch
         fakeClockMs += 11_000L
-        composeTestRule.onNodeWithText("Encrypted Vault").performTouchInput {
+        composeTestRule.onNodeWithText("Vault Creed").performTouchInput {
             click()
         }
         composeTestRule.waitForIdle()

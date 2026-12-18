@@ -62,10 +62,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalRippleConfiguration
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RippleConfiguration
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material.ripple.RippleAlpha
+import com.example.ui.theme.OrangeWarning
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -491,7 +496,31 @@ internal fun MainActivityContent(
                     },
                     label = "app_navigation_transition"
                 ) { screen ->
-                    when (screen) {
+                    val isPreVaultAuthScreen = screen == AppScreen.ONBOARDING ||
+                        screen == AppScreen.DIAGNOSTIC ||
+                        screen == AppScreen.RESET_AUTHENTICATOR ||
+                        screen == AppScreen.VAULT_PIN
+                    @OptIn(ExperimentalMaterial3Api::class)
+                    val subtleVaultRipple = remember {
+                        RippleConfiguration(
+                            color = OrangeWarning,
+                            rippleAlpha = RippleAlpha(
+                                draggedAlpha = 0.04f,
+                                focusedAlpha = 0.04f,
+                                hoveredAlpha = 0.03f,
+                                pressedAlpha = 0.05f
+                            )
+                        )
+                    }
+                    @OptIn(ExperimentalMaterial3Api::class)
+                    CompositionLocalProvider(
+                        LocalRippleConfiguration provides if (isPreVaultAuthScreen) {
+                            LocalRippleConfiguration.current
+                        } else {
+                            subtleVaultRipple
+                        }
+                    ) {
+                        when (screen) {
                         AppScreen.ONBOARDING -> {
                             OnboardingScreen(
                                 viewModel = onboardingViewModel,
@@ -594,6 +623,9 @@ internal fun MainActivityContent(
                                 onSuccessUnlocked = {
                                     if (!sessionManager.hasValidVaultSession(securityPreferences.sessionTimeoutSeconds)) {
                                         sessionManager.startVaultSession()
+                                    }
+                                    coroutineScope.launch(Dispatchers.IO) {
+                                        com.example.data.storage.db.VaultSensitiveDataMigrator.migrateOnUnlock(applicationContext)
                                     }
                                     val destination = pendingVaultDestination
                                     pendingVaultDestination = PendingVaultDestination.VaultHome
@@ -776,6 +808,7 @@ internal fun MainActivityContent(
                                 }
                             )
                         }
+                    }
                     }
                 }
             }

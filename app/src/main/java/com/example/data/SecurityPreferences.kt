@@ -207,7 +207,7 @@ class SecurityPreferences internal constructor(
         set(value) = prefs.edit().putInt(KEY_CLIPBOARD_CLEAR_TIMEOUT, value).apply()
 
     var appTheme: String
-        get() = prefs.getString(KEY_APP_THEME, "SYSTEM") ?: "SYSTEM"
+        get() = prefs.getString(KEY_APP_THEME, "LIGHT") ?: "LIGHT"
         set(value) = prefs.edit().putString(KEY_APP_THEME, value).apply()
 
     var gridSize: Int

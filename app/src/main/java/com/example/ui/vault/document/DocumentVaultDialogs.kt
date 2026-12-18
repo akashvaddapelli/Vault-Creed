@@ -1,8 +1,10 @@
 package com.example.ui.vault.document
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -14,6 +16,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.model.VaultTag
+import com.example.ui.theme.SoftDivider
+import com.example.ui.theme.pressPop3D
 import java.util.Locale
 
 @Composable
@@ -23,6 +27,8 @@ fun DocumentStatisticsDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.background,
+        tonalElevation = 0.dp,
         icon = { Icon(imageVector = Icons.Default.Analytics, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
         title = { Text("Document Vault Statistics") },
         text = {
@@ -33,7 +39,9 @@ fun DocumentStatisticsDialog(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f)),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+                    border = BorderStroke(1.dp, SoftDivider),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
@@ -83,7 +91,12 @@ fun DocumentStatisticsDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss, modifier = Modifier.testTag("stats_dialog_close")) {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier
+                    .pressPop3D(shape = RoundedCornerShape(12.dp))
+                    .testTag("stats_dialog_close")
+            ) {
                 Text("Close")
             }
         }
@@ -113,6 +126,8 @@ fun CollectionPickerDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.background,
+        tonalElevation = 0.dp,
         title = { Text("Assign Collection") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -126,6 +141,9 @@ fun CollectionPickerDialog(
                             Surface(
                                 onClick = { onCollectionSelected(col) },
                                 shape = RoundedCornerShape(8.dp),
+                                tonalElevation = 0.dp,
+                                shadowElevation = 0.dp,
+                                border = BorderStroke(1.dp, SoftDivider),
                                 color = if (col.equals(currentCollection, ignoreCase = true)) {
                                     MaterialTheme.colorScheme.primaryContainer
                                 } else {
@@ -134,6 +152,7 @@ fun CollectionPickerDialog(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(vertical = 2.dp)
+                                    .pressPop3D(shape = RoundedCornerShape(8.dp))
                             ) {
                                 Row(
                                     modifier = Modifier.padding(12.dp),
@@ -148,7 +167,10 @@ fun CollectionPickerDialog(
                     }
                     OutlinedButton(
                         onClick = { isAddingCustom = true },
-                        modifier = Modifier.fillMaxWidth()
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .pressPop3D(shape = RoundedCornerShape(14.dp))
                     ) {
                         Icon(imageVector = Icons.Default.Add, contentDescription = null)
                         Spacer(modifier = Modifier.width(8.dp))
@@ -172,14 +194,18 @@ fun CollectionPickerDialog(
                         if (customInput.isNotBlank()) {
                             onCollectionSelected(customInput.trim())
                         }
-                    }
+                    },
+                    modifier = Modifier.pressPop3D(shape = RoundedCornerShape(12.dp))
                 ) {
                     Text("Save")
                 }
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.pressPop3D(shape = RoundedCornerShape(12.dp))
+            ) {
                 Text("Cancel")
             }
         }
@@ -197,6 +223,8 @@ fun LabelManagementDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.background,
+        tonalElevation = 0.dp,
         title = { Text("Manage Document Labels") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -218,7 +246,8 @@ fun LabelManagementDialog(
                                 onAddLabel(labelInput.trim())
                                 labelInput = ""
                             }
-                        }
+                        },
+                        modifier = Modifier.pressPop3D(shape = CircleShape)
                     ) {
                         Icon(imageVector = Icons.Default.Add, contentDescription = "Add Label")
                     }
@@ -249,7 +278,10 @@ fun LabelManagementDialog(
                                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                     )
                                 }
-                                IconButton(onClick = { onRemoveLabel(tag.id) }) {
+                                IconButton(
+                                    onClick = { onRemoveLabel(tag.id) },
+                                    modifier = Modifier.pressPop3D(shape = CircleShape)
+                                ) {
                                     Icon(imageVector = Icons.Default.Close, contentDescription = "Remove Label", tint = MaterialTheme.colorScheme.error)
                                 }
                             }
@@ -259,7 +291,10 @@ fun LabelManagementDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.pressPop3D(shape = RoundedCornerShape(12.dp))
+            ) {
                 Text("Done")
             }
         }

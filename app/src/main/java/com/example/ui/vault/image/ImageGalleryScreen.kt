@@ -28,6 +28,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import com.example.ui.theme.pressPop3D
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -109,7 +110,9 @@ fun ImageGalleryScreen(
                     navigationIcon = {
                         IconButton(
                             onClick = { viewModel.clearSelection() },
-                            modifier = Modifier.testTag("selection_clear_button")
+                            modifier = Modifier
+                                .pressPop3D(shape = CircleShape)
+                                .testTag("selection_clear_button")
                         ) {
                             Icon(imageVector = Icons.Default.Close, contentDescription = "Clear Selection")
                         }
@@ -117,7 +120,9 @@ fun ImageGalleryScreen(
                     actions = {
                         IconButton(
                             onClick = { viewModel.selectAll() },
-                            modifier = Modifier.testTag("selection_select_all_button")
+                            modifier = Modifier
+                                .pressPop3D(shape = CircleShape)
+                                .testTag("selection_select_all_button")
                         ) {
                             Icon(imageVector = Icons.Default.SelectAll, contentDescription = "Select All")
                         }
@@ -130,7 +135,9 @@ fun ImageGalleryScreen(
                                     val allFav = selected.all { it.metadata.isFavorite }
                                     selected.forEach { viewModel.toggleFavorite(it) }
                                 },
-                                modifier = Modifier.testTag("selection_favorite_button")
+                                modifier = Modifier
+                                    .pressPop3D(shape = CircleShape)
+                                    .testTag("selection_favorite_button")
                             ) {
                                 Icon(imageVector = Icons.Outlined.Favorite, contentDescription = "Favorite Selected")
                             }
@@ -145,7 +152,9 @@ fun ImageGalleryScreen(
                                         viewModel.exportItems(context, selected)
                                     }
                                 },
-                                modifier = Modifier.testTag("selection_export_button")
+                                modifier = Modifier
+                                    .pressPop3D(shape = CircleShape)
+                                    .testTag("selection_export_button")
                             ) {
                                 Icon(imageVector = Icons.Default.IosShare, contentDescription = "Export Selected")
                             }
@@ -156,7 +165,9 @@ fun ImageGalleryScreen(
                                     val selected = currentItems.filter { selectedItemIds.contains(it.metadata.id) }
                                     viewModel.requestMoveToTrash(selected)
                                 },
-                                modifier = Modifier.testTag("selection_trash_button")
+                                modifier = Modifier
+                                    .pressPop3D(shape = CircleShape)
+                                    .testTag("selection_trash_button")
                             ) {
                                 Icon(imageVector = Icons.Default.Delete, contentDescription = "Move Selected to Recently deleted", tint = MaterialTheme.colorScheme.error)
                             }
@@ -168,7 +179,9 @@ fun ImageGalleryScreen(
                                     val selected = currentItems.filter { selectedItemIds.contains(it.metadata.id) }
                                     viewModel.requestRestore(selected)
                                 },
-                                modifier = Modifier.testTag("selection_restore_button")
+                                modifier = Modifier
+                                    .pressPop3D(shape = CircleShape)
+                                    .testTag("selection_restore_button")
                             ) {
                                 Icon(imageVector = Icons.Outlined.RestoreFromTrash, contentDescription = "Restore Selected")
                             }
@@ -179,7 +192,9 @@ fun ImageGalleryScreen(
                                     val selected = currentItems.filter { selectedItemIds.contains(it.metadata.id) }
                                     viewModel.requestPermanentDelete(selected)
                                 },
-                                modifier = Modifier.testTag("selection_delete_forever_button")
+                                modifier = Modifier
+                                    .pressPop3D(shape = CircleShape)
+                                    .testTag("selection_delete_forever_button")
                             ) {
                                 Icon(imageVector = Icons.Outlined.DeleteForever, contentDescription = "Delete Permanently", tint = MaterialTheme.colorScheme.error)
                             }
@@ -206,7 +221,10 @@ fun ImageGalleryScreen(
                                         .testTag("gallery_search_input"),
                                     trailingIcon = {
                                         if (searchQuery.isNotEmpty()) {
-                                            IconButton(onClick = { viewModel.updateSearchQuery("") }) {
+                                            IconButton(
+                                                onClick = { viewModel.updateSearchQuery("") },
+                                                modifier = Modifier.pressPop3D(shape = CircleShape)
+                                            ) {
                                                 Icon(imageVector = Icons.Default.Clear, contentDescription = "Clear Search")
                                             }
                                         }
@@ -238,7 +256,9 @@ fun ImageGalleryScreen(
                                         onBackClicked()
                                     }
                                 },
-                                modifier = Modifier.testTag("gallery_back_button")
+                                modifier = Modifier
+                                    .pressPop3D(shape = CircleShape)
+                                    .testTag("gallery_back_button")
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.ArrowBack,
@@ -249,7 +269,9 @@ fun ImageGalleryScreen(
                         actions = {
                             IconButton(
                                 onClick = { isSearchActive = !isSearchActive },
-                                modifier = Modifier.testTag("gallery_search_toggle")
+                                modifier = Modifier
+                                    .pressPop3D(shape = CircleShape)
+                                    .testTag("gallery_search_toggle")
                             ) {
                                 Icon(
                                     imageVector = if (isSearchActive) Icons.Default.Close else Icons.Default.Search,
@@ -260,7 +282,9 @@ fun ImageGalleryScreen(
                             Box {
                                 IconButton(
                                     onClick = { isSortMenuExpanded = true },
-                                    modifier = Modifier.testTag("gallery_sort_button")
+                                    modifier = Modifier
+                                        .pressPop3D(shape = CircleShape)
+                                        .testTag("gallery_sort_button")
                                 ) {
                                     Icon(
                                         imageVector = Icons.Outlined.Sort,
@@ -296,7 +320,9 @@ fun ImageGalleryScreen(
                                             PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                                         )
                                     },
-                                    modifier = Modifier.testTag("gallery_import_action")
+                                    modifier = Modifier
+                                        .pressPop3D(shape = CircleShape)
+                                        .testTag("gallery_import_action")
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.AddPhotoAlternate,
@@ -345,7 +371,10 @@ fun ImageGalleryScreen(
                                 leadingIcon = if (filterOption == option) {
                                     { Icon(imageVector = Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
                                 } else null,
-                                modifier = Modifier.testTag("filter_chip_${option.name}")
+                                elevation = FilterChipDefaults.filterChipElevation(elevation = 0.dp, pressedElevation = 0.dp),
+                                modifier = Modifier
+                                    .pressPop3D(shape = RoundedCornerShape(8.dp))
+                                    .testTag("filter_chip_${option.name}")
                             )
                         }
                     }
@@ -360,7 +389,11 @@ fun ImageGalleryScreen(
                             PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                         )
                     },
-                    modifier = Modifier.testTag("gallery_add_fab"),
+                    shape = CircleShape,
+                    elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 0.dp, pressedElevation = 0.dp),
+                    modifier = Modifier
+                        .pressPop3D(shape = CircleShape)
+                        .testTag("gallery_add_fab"),
                     containerColor = MaterialTheme.colorScheme.primary,
                     contentColor = MaterialTheme.colorScheme.onPrimary
                 ) {
@@ -480,7 +513,10 @@ fun ImageGalleryScreen(
                                         )
                                     },
                                     shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier.testTag("empty_import_button")
+                                    elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp, pressedElevation = 0.dp),
+                                    modifier = Modifier
+                                        .pressPop3D(shape = RoundedCornerShape(12.dp))
+                                        .testTag("empty_import_button")
                                 ) {
                                     Icon(imageVector = Icons.Default.Upload, contentDescription = null)
                                     Spacer(modifier = Modifier.width(8.dp))
@@ -647,6 +683,8 @@ fun ImageGalleryScreen(
                     is ConfirmationDialogType.MoveToTrash -> {
                         AlertDialog(
                             onDismissRequest = { viewModel.dismissConfirmationDialog() },
+                            containerColor = MaterialTheme.colorScheme.background,
+                            tonalElevation = 0.dp,
                             title = {
                                 Text(
                                     text = if (dialog.items.size == 1) "Move to Recently deleted?" else "Move ${dialog.items.size} Images to Recently deleted?"
@@ -658,8 +696,11 @@ fun ImageGalleryScreen(
                             confirmButton = {
                                 Button(
                                     onClick = { viewModel.confirmMoveToTrash(dialog.items) },
+                                    elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp, pressedElevation = 0.dp),
                                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                                    modifier = Modifier.testTag("dialog_confirm_trash_button")
+                                    modifier = Modifier
+                                        .pressPop3D(shape = RoundedCornerShape(14.dp))
+                                        .testTag("dialog_confirm_trash_button")
                                 ) {
                                     Text("Move")
                                 }
@@ -667,7 +708,9 @@ fun ImageGalleryScreen(
                             dismissButton = {
                                 TextButton(
                                     onClick = { viewModel.dismissConfirmationDialog() },
-                                    modifier = Modifier.testTag("dialog_cancel_trash_button")
+                                    modifier = Modifier
+                                        .pressPop3D(shape = RoundedCornerShape(14.dp))
+                                        .testTag("dialog_cancel_trash_button")
                                 ) {
                                     Text("Cancel")
                                 }
@@ -678,6 +721,8 @@ fun ImageGalleryScreen(
                     is ConfirmationDialogType.PermanentDelete -> {
                         AlertDialog(
                             onDismissRequest = { viewModel.dismissConfirmationDialog() },
+                            containerColor = MaterialTheme.colorScheme.background,
+                            tonalElevation = 0.dp,
                             title = {
                                 Text(
                                     text = if (dialog.items.size == 1) "Permanently Delete?" else "Permanently Delete ${dialog.items.size} Images?"
@@ -689,8 +734,11 @@ fun ImageGalleryScreen(
                             confirmButton = {
                                 Button(
                                     onClick = { viewModel.confirmPermanentDelete(dialog.items) },
+                                    elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp, pressedElevation = 0.dp),
                                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                                    modifier = Modifier.testTag("dialog_confirm_delete_button")
+                                    modifier = Modifier
+                                        .pressPop3D(shape = RoundedCornerShape(14.dp))
+                                        .testTag("dialog_confirm_delete_button")
                                 ) {
                                     Text("Delete")
                                 }
@@ -698,7 +746,9 @@ fun ImageGalleryScreen(
                             dismissButton = {
                                 TextButton(
                                     onClick = { viewModel.dismissConfirmationDialog() },
-                                    modifier = Modifier.testTag("dialog_cancel_delete_button")
+                                    modifier = Modifier
+                                        .pressPop3D(shape = RoundedCornerShape(14.dp))
+                                        .testTag("dialog_cancel_delete_button")
                                 ) {
                                     Text("Cancel")
                                 }
@@ -709,6 +759,8 @@ fun ImageGalleryScreen(
                     is ConfirmationDialogType.Restore -> {
                         AlertDialog(
                             onDismissRequest = { viewModel.dismissConfirmationDialog() },
+                            containerColor = MaterialTheme.colorScheme.background,
+                            tonalElevation = 0.dp,
                             title = {
                                 Text(
                                     text = if (dialog.items.size == 1) "Restore Image?" else "Restore ${dialog.items.size} Images?"
@@ -720,7 +772,10 @@ fun ImageGalleryScreen(
                             confirmButton = {
                                 Button(
                                     onClick = { viewModel.confirmRestore(dialog.items) },
-                                    modifier = Modifier.testTag("dialog_confirm_restore_button")
+                                    elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp, pressedElevation = 0.dp),
+                                    modifier = Modifier
+                                        .pressPop3D(shape = RoundedCornerShape(14.dp))
+                                        .testTag("dialog_confirm_restore_button")
                                 ) {
                                     Text("Restore")
                                 }
@@ -728,7 +783,9 @@ fun ImageGalleryScreen(
                             dismissButton = {
                                 TextButton(
                                     onClick = { viewModel.dismissConfirmationDialog() },
-                                    modifier = Modifier.testTag("dialog_cancel_restore_button")
+                                    modifier = Modifier
+                                        .pressPop3D(shape = RoundedCornerShape(14.dp))
+                                        .testTag("dialog_cancel_restore_button")
                                 ) {
                                     Text("Cancel")
                                 }

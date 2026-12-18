@@ -16,7 +16,8 @@ import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 data class WebVaultStatusResponse(
-    val trash: Boolean = false
+    val trash: Boolean = false,
+    val google: Boolean = true
 )
 
 sealed class WebVaultIndexFetchResult {
@@ -37,6 +38,19 @@ data class UploadUrlResponse(
 sealed class RemoteTrashActionResult {
     data object Success : RemoteTrashActionResult()
     data object NotFound404 : RemoteTrashActionResult()
+    data object Gone404 : RemoteTrashActionResult()
+}
+
+class WebVaultApiException(
+    val httpStatus: Int,
+    val errorCode: String?,
+    val endpoint: String
+) : IOException(
+    if (!errorCode.isNullOrBlank()) "$endpoint failed ($httpStatus): $errorCode"
+    else "$endpoint failed: HTTP $httpStatus"
+) {
+    val isPermanentClientError: Boolean
+        get() = httpStatus == 400 && (errorCode == "protected" || errorCode == "bad_id")
 }
 
 interface WebVaultApi {
@@ -84,14 +98,22 @@ class HttpWebVaultApi(
             client.newCall(request).execute().use { response ->
                 val body = response.body?.string().orEmpty()
                 if (!response.isSuccessful) {
-                    return@withContext Result.failure(IOException("GET /api/status failed: HTTP ${response.code}"))
+                    return@withContext Result.failure(
+                        WebVaultApiException(response.code, parseApiErrorCode(body), "GET /api/status")
+                    )
                 }
                 val json = try {
                     JSONObject(body)
                 } catch (_: Exception) {
                     JSONObject()
                 }
-                Result.success(WebVaultStatusResponse(trash = json.optBoolean("trash", false)))
+                val googleConnected = if (json.has("google")) json.optBoolean("google", true) else true
+                Result.success(
+                    WebVaultStatusResponse(
+                        trash = json.optBoolean("trash", false),
+                        google = googleConnected
+                    )
+                )
             }
         } catch (e: Exception) {
             Result.failure(WebVaultSecretSanitizer.sanitizeThrowable(e, listOf(idToken), "Status request failed"))
@@ -108,7 +130,9 @@ class HttpWebVaultApi(
             client.newCall(request).execute().use { response ->
                 val body = response.body?.string().orEmpty()
                 if (!response.isSuccessful) {
-                    return@withContext Result.failure(IOException("GET /api/meta failed: HTTP ${response.code}"))
+                    return@withContext Result.failure(
+                        WebVaultApiException(response.code, parseApiErrorCode(body), "GET /api/meta")
+                    )
                 }
                 if (body.isBlank()) {
                     return@withContext Result.failure(IOException("GET /api/meta returned empty body"))
@@ -132,7 +156,10 @@ class HttpWebVaultApi(
                     return@withContext Result.success(WebVaultIndexFetchResult.NotFound)
                 }
                 if (!response.isSuccessful) {
-                    return@withContext Result.failure(IOException("GET /api/index failed: HTTP ${response.code}"))
+                    val rawBody = response.body?.string().orEmpty()
+                    return@withContext Result.failure(
+                        WebVaultApiException(response.code, parseApiErrorCode(rawBody), "GET /api/index")
+                    )
                 }
                 val bytes = response.body?.bytes() ?: ByteArray(0)
                 val version = response.header(HEADER_INDEX_VERSION)
@@ -159,10 +186,19 @@ class HttpWebVaultApi(
             }
             client.newCall(builder.build()).execute().use { response ->
                 if (response.code == 409) {
-                    return@withContext Result.success(PutIndexResult.Conflict409)
+                    val rawBody = response.body?.string().orEmpty()
+                    val code = parseApiErrorCode(rawBody)
+                    return@withContext if (code == "index_changed") {
+                        Result.success(PutIndexResult.Conflict409)
+                    } else {
+                        Result.failure(WebVaultApiException(409, code ?: "conflict", "PUT /api/index"))
+                    }
                 }
                 if (!response.isSuccessful) {
-                    return@withContext Result.failure(IOException("PUT /api/index failed: HTTP ${response.code}"))
+                    val rawBody = response.body?.string().orEmpty()
+                    return@withContext Result.failure(
+                        WebVaultApiException(response.code, parseApiErrorCode(rawBody), "PUT /api/index")
+                    )
                 }
                 val nextVersion = response.header(HEADER_INDEX_VERSION)
                     ?: response.header("ETag")
@@ -189,7 +225,9 @@ class HttpWebVaultApi(
             client.newCall(request).execute().use { response ->
                 val rawBody = response.body?.string().orEmpty()
                 if (!response.isSuccessful) {
-                    return@withContext Result.failure(IOException("POST /api/upload failed: HTTP ${response.code}"))
+                    return@withContext Result.failure(
+                        WebVaultApiException(response.code, parseApiErrorCode(rawBody), "POST /api/upload")
+                    )
                 }
                 val json = JSONObject(rawBody)
                 val url = json.optString("url", "")
@@ -240,7 +278,9 @@ class HttpWebVaultApi(
             client.newCall(builder.build()).execute().use { response ->
                 val rawBody = response.body?.string().orEmpty()
                 if (!response.isSuccessful) {
-                    return@withContext Result.failure(IOException("Upload PUT failed: HTTP ${response.code}"))
+                    return@withContext Result.failure(
+                        WebVaultApiException(response.code, parseApiErrorCode(rawBody), "PUT /api/upload")
+                    )
                 }
                 val parsedId = try {
                     if (rawBody.isNotBlank()) {
@@ -291,16 +331,38 @@ class HttpWebVaultApi(
                 .post(payload.toRequestBody(JSON_MEDIA_TYPE))
                 .build()
             client.newCall(request).execute().use { response ->
+                val rawBody = response.body?.string().orEmpty()
                 if (response.code == 404) {
-                    return@withContext Result.success(RemoteTrashActionResult.NotFound404)
+                    val code = parseApiErrorCode(rawBody)
+                    return@withContext when (path) {
+                        "/api/delete" -> Result.success(RemoteTrashActionResult.Success)
+                        "/api/restore" -> if (code == "gone") {
+                            Result.success(RemoteTrashActionResult.Gone404)
+                        } else {
+                            Result.success(RemoteTrashActionResult.NotFound404)
+                        }
+                        else -> Result.success(RemoteTrashActionResult.NotFound404)
+                    }
                 }
                 if (!response.isSuccessful) {
-                    return@withContext Result.failure(IOException("POST $path failed: HTTP ${response.code}"))
+                    val code = parseApiErrorCode(rawBody)
+                    return@withContext Result.failure(
+                        WebVaultApiException(response.code, code, "POST $path")
+                    )
                 }
                 Result.success(RemoteTrashActionResult.Success)
             }
         } catch (e: Exception) {
             Result.failure(WebVaultSecretSanitizer.sanitizeThrowable(e, listOf(idToken), "Remote trash action failed"))
+        }
+    }
+
+    private fun parseApiErrorCode(rawBody: String?): String? {
+        if (rawBody.isNullOrBlank()) return null
+        return try {
+            JSONObject(rawBody).optString("error", "").trim().takeIf { it.isNotBlank() }
+        } catch (_: Exception) {
+            null
         }
     }
 }

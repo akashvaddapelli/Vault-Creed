@@ -112,13 +112,13 @@ fun VaultPinScreen(
                     modifier = Modifier
                         .size(64.dp)
                         .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primaryContainer),
+                        .background(com.example.ui.theme.GoldSecurity.copy(alpha = 0.2f)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Default.Lock,
                         contentDescription = "Vault Locked",
-                        tint = MaterialTheme.colorScheme.primary,
+                        tint = com.example.ui.theme.GoldSecurity,
                         modifier = Modifier.size(32.dp)
                     )
                 }
@@ -130,7 +130,7 @@ fun VaultPinScreen(
                     style = MaterialTheme.typography.headlineMedium.copy(
                         fontWeight = FontWeight.Bold
                     ),
-                    color = MaterialTheme.colorScheme.onBackground
+                    color = com.example.ui.theme.MaroonBrand
                 )
 
                 Spacer(modifier = Modifier.height(8.dp))
@@ -271,7 +271,11 @@ fun VaultPinScreen(
                         .fillMaxWidth()
                         .height(52.dp)
                         .testTag("vault_unlock_button"),
-                    shape = RoundedCornerShape(16.dp)
+                    shape = RoundedCornerShape(16.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = com.example.ui.theme.LightSaffron,
+                        contentColor = com.example.ui.theme.CharcoalText
+                    )
                 ) {
                     if (uiState.isUnlocking) {
                         CircularProgressIndicator(

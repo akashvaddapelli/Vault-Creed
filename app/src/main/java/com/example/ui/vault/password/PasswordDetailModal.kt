@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.animation.*
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -38,6 +39,8 @@ import com.example.data.vault.password.PasswordExpiry
 import com.example.data.vault.password.PasswordHistoryEntry
 import com.example.security.SessionManager
 import com.example.security.refreshVaultSessionOnInteraction
+import com.example.ui.theme.SoftDivider
+import com.example.ui.theme.pressPop3D
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -125,8 +128,9 @@ fun PasswordDetailModal(
                     securityPreferences.sessionTimeoutSeconds
                 }
                 .testTag("password_detail_dialog"),
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 8.dp
+            color = MaterialTheme.colorScheme.background,
+            tonalElevation = 0.dp,
+            border = BorderStroke(1.dp, SoftDivider)
         ) {
             Scaffold(
                 topBar = {
@@ -143,7 +147,9 @@ fun PasswordDetailModal(
                                     onHideRequested()
                                     onClose()
                                 },
-                                modifier = Modifier.testTag("detail_close_button")
+                                modifier = Modifier
+                                    .pressPop3D(shape = CircleShape)
+                                    .testTag("detail_close_button")
                             ) {
                                 Icon(imageVector = Icons.Default.Close, contentDescription = "Close")
                             }
@@ -151,7 +157,9 @@ fun PasswordDetailModal(
                         actions = {
                             IconButton(
                                 onClick = onEditRequested,
-                                modifier = Modifier.testTag("detail_edit_button")
+                                modifier = Modifier
+                                    .pressPop3D(shape = CircleShape)
+                                    .testTag("detail_edit_button")
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Edit,
@@ -161,7 +169,9 @@ fun PasswordDetailModal(
                             }
                             IconButton(
                                 onClick = onDeleteRequested,
-                                modifier = Modifier.testTag("detail_delete_button")
+                                modifier = Modifier
+                                    .pressPop3D(shape = CircleShape)
+                                    .testTag("detail_delete_button")
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Delete,
@@ -213,6 +223,7 @@ fun PasswordDetailModal(
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(1.dp, SoftDivider),
                         color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
                     ) {
                         Row(
@@ -265,11 +276,13 @@ fun PasswordDetailModal(
                     }
 
                     // Password Field Card with Auto-Hide Reveal Timer
-                    ElevatedCard(
+                    Card(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.elevatedCardColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+                        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+                        border = BorderStroke(1.dp, SoftDivider),
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surface
                         )
                     ) {
                         Column(modifier = Modifier.padding(16.dp)) {
@@ -336,7 +349,9 @@ fun PasswordDetailModal(
                                                 onRevealRequested()
                                             }
                                         },
-                                        modifier = Modifier.testTag("detail_toggle_reveal_button")
+                                        modifier = Modifier
+                                            .pressPop3D(shape = CircleShape)
+                                            .testTag("detail_toggle_reveal_button")
                                     ) {
                                         Icon(
                                             imageVector = if (isRevealed) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
@@ -360,7 +375,9 @@ fun PasswordDetailModal(
                                                 copyAction()
                                             }
                                         },
-                                        modifier = Modifier.testTag("detail_copy_password_button")
+                                        modifier = Modifier
+                                            .pressPop3D(shape = CircleShape)
+                                            .testTag("detail_copy_password_button")
                                     ) {
                                         Icon(
                                             imageVector = Icons.Outlined.ContentCopy,
@@ -406,9 +423,12 @@ fun PasswordDetailModal(
 
                     // Website URL Card
                     if (item.websiteUrl.isNotBlank()) {
-                        ElevatedCard(
+                        Card(
                             modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(16.dp)
+                            shape = RoundedCornerShape(16.dp),
+                            elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+                            border = BorderStroke(1.dp, SoftDivider),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                         ) {
                             Column(modifier = Modifier.padding(16.dp)) {
                                 Text(
@@ -433,7 +453,10 @@ fun PasswordDetailModal(
                                     )
 
                                     Row {
-                                        IconButton(onClick = { onCopyWithAutoClear("Website URL", item.websiteUrl) }) {
+                                        IconButton(
+                                            onClick = { onCopyWithAutoClear("Website URL", item.websiteUrl) },
+                                            modifier = Modifier.pressPop3D(shape = CircleShape)
+                                        ) {
                                             Icon(imageVector = Icons.Outlined.ContentCopy, contentDescription = "Copy URL")
                                         }
 
@@ -447,7 +470,9 @@ fun PasswordDetailModal(
                                                     context.startActivity(intent)
                                                 } catch (_: Exception) {}
                                             },
-                                            modifier = Modifier.testTag("detail_open_url_button")
+                                            modifier = Modifier
+                                                .pressPop3D(shape = CircleShape)
+                                                .testTag("detail_open_url_button")
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Outlined.OpenInNew,
@@ -474,6 +499,16 @@ fun PasswordDetailModal(
                                 collections.forEach { col ->
                                     SuggestionChip(
                                         onClick = {},
+                                        elevation = SuggestionChipDefaults.suggestionChipElevation(
+                                            elevation = 0.dp,
+                                            pressedElevation = 0.dp,
+                                            focusedElevation = 0.dp,
+                                            hoveredElevation = 0.dp,
+                                            draggedElevation = 0.dp,
+                                            disabledElevation = 0.dp
+                                        ),
+                                        border = SuggestionChipDefaults.suggestionChipBorder(enabled = true, borderColor = SoftDivider),
+                                        modifier = Modifier.pressPop3D(shape = CircleShape),
                                         label = { Text(col, style = MaterialTheme.typography.labelSmall) }
                                     )
                                 }
@@ -482,9 +517,12 @@ fun PasswordDetailModal(
                     }
 
                     // Password History Section
-                    ElevatedCard(
+                    Card(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(16.dp)
+                        shape = RoundedCornerShape(16.dp),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+                        border = BorderStroke(1.dp, SoftDivider),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                     ) {
                         Column(modifier = Modifier.padding(16.dp)) {
                             Row(
@@ -525,7 +563,8 @@ fun PasswordDetailModal(
                                                 showHistory()
                                             }
                                         }
-                                    }
+                                    },
+                                    modifier = Modifier.pressPop3D(shape = RoundedCornerShape(12.dp))
                                 ) {
                                     Text(if (isHistoryExpanded) "Hide History" else "View History")
                                 }
@@ -550,6 +589,7 @@ fun PasswordDetailModal(
                                             Surface(
                                                 shape = RoundedCornerShape(10.dp),
                                                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                                border = BorderStroke(1.dp, SoftDivider),
                                                 modifier = Modifier.fillMaxWidth()
                                             ) {
                                                 Row(
@@ -571,13 +611,16 @@ fun PasswordDetailModal(
                                                             color = MaterialTheme.colorScheme.outline
                                                         )
                                                     }
-                                                    IconButton(onClick = {
-                                                        if (requirePinSensitive) {
-                                                            pendingPinAction = { onCopyWithAutoClear("Previous Password", decryptedOldPass) }
-                                                        } else {
-                                                            onCopyWithAutoClear("Previous Password", decryptedOldPass)
-                                                        }
-                                                    }) {
+                                                    IconButton(
+                                                        onClick = {
+                                                            if (requirePinSensitive) {
+                                                                pendingPinAction = { onCopyWithAutoClear("Previous Password", decryptedOldPass) }
+                                                            } else {
+                                                                onCopyWithAutoClear("Previous Password", decryptedOldPass)
+                                                            }
+                                                        },
+                                                        modifier = Modifier.pressPop3D(shape = CircleShape)
+                                                    ) {
                                                         Icon(imageVector = Icons.Outlined.ContentCopy, contentDescription = "Copy")
                                                     }
                                                 }
@@ -593,7 +636,8 @@ fun PasswordDetailModal(
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+                        border = BorderStroke(1.dp, SoftDivider),
+                        color = MaterialTheme.colorScheme.surface
                     ) {
                         Row(
                             modifier = Modifier.padding(12.dp),
@@ -640,11 +684,14 @@ private fun DetailItemCard(
     onCopy: () -> Unit,
     testTag: String
 ) {
-    ElevatedCard(
+    Card(
         modifier = Modifier
             .fillMaxWidth()
             .testTag(testTag),
-        shape = RoundedCornerShape(16.dp)
+        shape = RoundedCornerShape(16.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+        border = BorderStroke(1.dp, SoftDivider),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
         Row(
             modifier = Modifier
@@ -682,7 +729,10 @@ private fun DetailItemCard(
                 }
             }
 
-            IconButton(onClick = onCopy) {
+            IconButton(
+                onClick = onCopy,
+                modifier = Modifier.pressPop3D(shape = CircleShape)
+            ) {
                 Icon(
                     imageVector = Icons.Outlined.ContentCopy,
                     contentDescription = "Copy $label"

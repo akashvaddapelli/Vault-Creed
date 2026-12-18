@@ -76,7 +76,9 @@ enum class SyncJobStatus {
     IN_PROGRESS,
     WAITING_SERVER_UPDATE,
     FAILED,
-    COMPLETED
+    COMPLETED,
+    DRIVE_TRASHED,
+    PERMANENT_ERROR
 }
 
 data class WebVaultSyncUiState(
@@ -84,6 +86,7 @@ data class WebVaultSyncUiState(
     val isConnected: Boolean = false,
     val connectedEmail: String? = null,
     val isSyncing: Boolean = false,
+    val isPausedForDriveReconnect: Boolean = false,
     val lastSyncEpochMs: Long? = null,
     val pendingCount: Int = 0,
     val pendingUploadCount: Int = 0,
@@ -222,7 +225,10 @@ class WebVaultSyncCoordinator(
     private val backoffMaxMs: Long = DEFAULT_BACKOFF_MAX_MS
 ) {
     companion object {
+        private const val LOG_TAG = "WebVaultSync"
         const val WAITING_SERVER_UPDATE_MESSAGE = "waiting for website update"
+        const val DRIVE_RECONNECT_MESSAGE = "Google Drive needs reconnecting on the website"
+        const val CANT_RESTORE_MESSAGE = "Can't restore: file is gone from Drive"
         const val DEFAULT_BACKOFF_BASE_MS = 5_000L
         const val DEFAULT_BACKOFF_MAX_MS = 300_000L
         private const val MAX_INDEX_CONFLICT_RETRIES = 3
@@ -273,6 +279,7 @@ class WebVaultSyncCoordinator(
     private val _isConnectedFlow = MutableStateFlow(store.isConnected())
     private val _connectedEmailFlow = MutableStateFlow(store.getConnectedEmail())
     private val _isSyncingFlow = MutableStateFlow(false)
+    private val _driveReconnectRequiredFlow = MutableStateFlow(store.isDriveReconnectRequired())
     private val _lastSyncFlow = MutableStateFlow(store.getLastSyncEpochMs())
     private val _lastErrorFlow = MutableStateFlow(store.getLastError())
     private val _uiState = MutableStateFlow(
@@ -281,6 +288,7 @@ class WebVaultSyncCoordinator(
             isConnected = _isConnectedFlow.value,
             connectedEmail = _connectedEmailFlow.value,
             isSyncing = false,
+            isPausedForDriveReconnect = _driveReconnectRequiredFlow.value,
             lastSyncEpochMs = _lastSyncFlow.value,
             pendingCount = 0,
             pendingUploadCount = 0,
@@ -297,6 +305,7 @@ class WebVaultSyncCoordinator(
                     _isConnectedFlow,
                     _connectedEmailFlow,
                     _isSyncingFlow,
+                    _driveReconnectRequiredFlow,
                     _lastSyncFlow,
                     _lastErrorFlow,
                     syncJobDao.observePendingCount(),
@@ -307,16 +316,18 @@ class WebVaultSyncCoordinator(
                 val connected = values[0] as Boolean
                 val email = values[1] as String?
                 val syncing = values[2] as Boolean
-                val lastSync = values[3] as Long?
-                val lastErr = values[4] as String?
-                val pending = values[5] as Int
-                val pendingUploads = values[6] as Int
-                val waiting = values[7] as Int
+                val pausedDrive = values[3] as Boolean
+                val lastSync = values[4] as Long?
+                val lastErr = values[5] as String?
+                val pending = values[6] as Int
+                val pendingUploads = values[7] as Int
+                val waiting = values[8] as Int
                 WebVaultSyncUiState(
                     hasApiKey = apiKeyProvider().isNotBlank(),
                     isConnected = connected,
                     connectedEmail = email,
                     isSyncing = syncing,
+                    isPausedForDriveReconnect = pausedDrive,
                     lastSyncEpochMs = lastSync,
                     pendingCount = pending,
                     pendingUploadCount = pendingUploads,
@@ -324,9 +335,17 @@ class WebVaultSyncCoordinator(
                     lastError = lastErr
                 )
             }.collect { state ->
-                _uiState.value = state
+                runCatching {
+                    _uiState.value = state
+                }
             }
         }
+    }
+
+    internal fun shutdownForTesting() {
+        retryJob?.cancel()
+        retryJob = null
+        scope.coroutineContext[Job]?.cancel()
     }
 
     fun computeBackoffMs(attempts: Int): Long {
@@ -351,13 +370,13 @@ class WebVaultSyncCoordinator(
     }
 
     internal fun onNetworkAvailable() {
-        if (store.isConnected()) {
+        if (store.isConnected() && !store.isDriveReconnectRequired()) {
             triggerSyncAsync(forceImmediate = true)
         }
     }
 
     fun triggerStartupSyncIfReady() {
-        if (store.isConnected() && isOnline()) {
+        if (store.isConnected() && !store.isDriveReconnectRequired() && isOnline()) {
             triggerSyncAsync(forceImmediate = false)
         }
     }
@@ -365,14 +384,17 @@ class WebVaultSyncCoordinator(
     fun refreshUiFlags() {
         val connected = store.isConnected()
         val email = if (connected) store.getConnectedEmail() else null
+        val pausedDrive = if (connected) store.isDriveReconnectRequired() else false
         _isConnectedFlow.value = connected
         _connectedEmailFlow.value = email
+        _driveReconnectRequiredFlow.value = pausedDrive
         _lastSyncFlow.value = store.getLastSyncEpochMs()
         _lastErrorFlow.value = store.getLastError()
         _uiState.value = _uiState.value.copy(
             hasApiKey = apiKeyProvider().isNotBlank(),
             isConnected = connected,
             connectedEmail = email,
+            isPausedForDriveReconnect = pausedDrive,
             lastSyncEpochMs = _lastSyncFlow.value,
             lastError = _lastErrorFlow.value
         )
@@ -435,9 +457,20 @@ class WebVaultSyncCoordinator(
             store.setLastError(null)
             _isConnectedFlow.value = true
             _connectedEmailFlow.value = trimmedEmail
+            _driveReconnectRequiredFlow.value = false
             _lastErrorFlow.value = null
             enqueueMissingActiveUploads()
-            triggerSyncAsync(forceImmediate = true)
+            val connectStatus = if (isOnline()) api.getStatus(authResult.idToken).getOrNull() else null
+            if (connectStatus != null) {
+                if (!connectStatus.google) {
+                    pauseForDriveReconnectLocked(runtimeSecrets)
+                } else if (connectStatus.trash) {
+                    enqueueDeferredDeletesIfNeeded(authResult.idToken, masterKey)
+                }
+            }
+            if (isOnline() && syncJobDao.getActiveJobsSync().isNotEmpty()) {
+                triggerSyncAsync(forceImmediate = true)
+            }
             Result.success(Unit)
         } catch (e: Exception) {
             val sanitized = WebVaultSecretSanitizer.sanitizeThrowable(
@@ -475,6 +508,7 @@ class WebVaultSyncCoordinator(
             cleanupStagingFiles()
             _isConnectedFlow.value = false
             _connectedEmailFlow.value = null
+            _driveReconnectRequiredFlow.value = false
             _lastSyncFlow.value = null
             _lastErrorFlow.value = null
         }
@@ -550,6 +584,10 @@ class WebVaultSyncCoordinator(
     suspend fun enqueueRestore(itemId: String) {
         if (!store.isConnected()) return
         val item = metadataService.getMetadata(itemId).getOrNull()
+        if (item != null && item.driveTrashed) {
+            runCatching { metadataService.updateMetadata(itemId) { it.copy(driveTrashed = false) } }
+        }
+        clearTrackedMarkersForItem(itemId, item?.driveFileId)
         val now = clock()
         syncJobDao.upsertJob(
             WebVaultSyncJobEntity(
@@ -578,7 +616,7 @@ class WebVaultSyncCoordinator(
             ?: item?.driveFileId
             ?: existingJobs.lastOrNull { !it.driveFileId.isNullOrBlank() }?.driveFileId
 
-        // Cancel pending local-only UPLOAD/DELETE/RESTORE jobs before queueing PURGE
+        // Cancel pending local-only UPLOAD/DELETE/RESTORE jobs and any completed marker before queueing PURGE
         existingJobs.filter { it.status != SyncJobStatus.COMPLETED.name }.forEach { oldJob ->
             if (oldJob.operation != SyncOperation.PURGE.name) {
                 syncJobDao.deleteJobById(oldJob.id)
@@ -612,9 +650,13 @@ class WebVaultSyncCoordinator(
     suspend fun runPendingSync(forceImmediate: Boolean = false): Result<Unit> {
         if (!store.isConnected()) return Result.success(Unit)
         if (apiKeyProvider().isBlank()) return Result.success(Unit)
+        if (!forceImmediate && store.isDriveReconnectRequired()) return Result.success(Unit)
         if (!isOnline()) return Result.success(Unit)
 
         return syncMutex.withLock {
+            if (!forceImmediate && store.isDriveReconnectRequired()) {
+                return@withLock Result.success(Unit)
+            }
             retryJob?.cancel()
             retryJob = null
             _isSyncingFlow.value = true
@@ -636,14 +678,41 @@ class WebVaultSyncCoordinator(
                 }
                 runtimeSecrets.add(idToken)
 
+                // Check server capabilities & Google Drive connection status
+                val serverStatus = api.getStatus(idToken).getOrElse { err ->
+                    if (isGoogleNotConnectedError(err)) {
+                        pauseForDriveReconnectLocked(runtimeSecrets)
+                        return@withLock Result.failure(WebVaultApiException(409, "google_not_connected", "GET /api/status"))
+                    }
+                    val clean = WebVaultSecretSanitizer.sanitizeThrowable(err, runtimeSecrets, "Status check failed")
+                    recordGlobalError(clean.message ?: "Status check failed", runtimeSecrets)
+                    return@withLock Result.failure(clean)
+                }
+                if (!serverStatus.google) {
+                    pauseForDriveReconnectLocked(runtimeSecrets)
+                    return@withLock Result.failure(WebVaultApiException(409, "google_not_connected", "GET /api/status"))
+                }
+                if (store.isDriveReconnectRequired()) {
+                    store.setDriveReconnectRequired(false)
+                    _driveReconnectRequiredFlow.value = false
+                }
+
                 // 1. Enforce 30-day automatic expiry locally & remotely
                 enforceExpiredRetention(idToken, masterKey)
 
-                // 2. Process queued sync jobs respecting backoff windows unless forced manually or on network return
+                // 2. When trash is supported on server, queue one-time deferred deletes for prior deleted items
+                if (serverStatus.trash) {
+                    enqueueDeferredDeletesIfNeeded(idToken, masterKey)
+                }
+
+                // 3. Process queued sync jobs respecting backoff windows unless forced manually or on network return
                 val jobs = syncJobDao.getActiveJobsSync()
                 val passNow = clock()
                 var hadFailure: Throwable? = null
                 var hadWaitingUpdate = false
+                var pausedGoogleNotConnected = false
+                var hadCantRestoreError = false
+                var permanentErrorCode: String? = null
                 var skippedForBackoff = 0
                 var shortestRetryDelayMs = Long.MAX_VALUE
 
@@ -659,9 +728,19 @@ class WebVaultSyncCoordinator(
                         }
                     }
 
-                    val outcome = executeJob(job, idToken, masterKey, runtimeSecrets)
+                    val outcome = executeJob(job, idToken, masterKey, serverStatus, runtimeSecrets)
+                    if (outcome.pausedDriveReconnect) {
+                        pausedGoogleNotConnected = true
+                        break
+                    }
                     if (outcome.waitingServerUpdate) {
                         hadWaitingUpdate = true
+                    }
+                    if (outcome.cantRestoreError) {
+                        hadCantRestoreError = true
+                    }
+                    if (outcome.permanentErrorCode != null) {
+                        permanentErrorCode = outcome.permanentErrorCode
                     }
                     if (outcome.error != null) {
                         hadFailure = outcome.error
@@ -674,26 +753,49 @@ class WebVaultSyncCoordinator(
 
                 syncJobDao.deleteCompletedJobs()
 
+                if (pausedGoogleNotConnected) {
+                    pauseForDriveReconnectLocked(runtimeSecrets)
+                    return@withLock Result.failure(WebVaultApiException(409, "google_not_connected", "sync"))
+                }
+
                 val finishNow = clock()
+                val hasActiveCantRestoreMarker = syncJobDao.getAllJobsSync().any {
+                    it.status == SyncJobStatus.PERMANENT_ERROR.name && it.lastError == CANT_RESTORE_MESSAGE
+                }
+                val noticeMsg = when {
+                    hadWaitingUpdate -> WAITING_SERVER_UPDATE_MESSAGE
+                    hadCantRestoreError -> CANT_RESTORE_MESSAGE
+                    permanentErrorCode != null -> "Permanent sync error: $permanentErrorCode"
+                    jobs.isEmpty() && _lastErrorFlow.value == CANT_RESTORE_MESSAGE && hasActiveCantRestoreMarker ->
+                        CANT_RESTORE_MESSAGE
+                    else -> null
+                }
+
                 if (hadFailure == null && skippedForBackoff == 0) {
                     store.setLastSyncEpochMs(finishNow)
                     _lastSyncFlow.value = finishNow
-                    val msg = if (hadWaitingUpdate) WAITING_SERVER_UPDATE_MESSAGE else null
-                    recordGlobalError(msg, runtimeSecrets)
+                    recordGlobalError(noticeMsg, runtimeSecrets)
                     Result.success(Unit)
                 } else if (hadFailure == null) {
                     scheduleRetryLocked(shortestRetryDelayMs)
+                    if (noticeMsg != null) {
+                        recordGlobalError(noticeMsg, runtimeSecrets)
+                    }
                     Result.success(Unit)
                 } else {
                     scheduleRetryLocked(shortestRetryDelayMs)
-                    val msg = if (hadWaitingUpdate) WAITING_SERVER_UPDATE_MESSAGE else hadFailure.message
-                    recordGlobalError(msg, runtimeSecrets)
+                    recordGlobalError(noticeMsg ?: hadFailure.message, runtimeSecrets)
                     Result.failure(hadFailure)
                 }
             } catch (e: Exception) {
-                val sanitized = WebVaultSecretSanitizer.sanitizeThrowable(e, runtimeSecrets, "Sync failed")
-                recordGlobalError(sanitized.message ?: "Sync failed", runtimeSecrets)
-                Result.failure(sanitized)
+                if (isGoogleNotConnectedError(e)) {
+                    pauseForDriveReconnectLocked(runtimeSecrets)
+                    Result.failure(WebVaultApiException(409, "google_not_connected", "sync"))
+                } else {
+                    val sanitized = WebVaultSecretSanitizer.sanitizeThrowable(e, runtimeSecrets, "Sync failed")
+                    recordGlobalError(sanitized.message ?: "Sync failed", runtimeSecrets)
+                    Result.failure(sanitized)
+                }
             } finally {
                 masterKey?.fill(0)
                 runtimeSecrets.clear()
@@ -702,12 +804,27 @@ class WebVaultSyncCoordinator(
         }
     }
 
+    private fun pauseForDriveReconnectLocked(runtimeSecrets: List<String>) {
+        retryJob?.cancel()
+        retryJob = null
+        store.setDriveReconnectRequired(true)
+        _driveReconnectRequiredFlow.value = true
+        recordGlobalError(DRIVE_RECONNECT_MESSAGE, runtimeSecrets)
+    }
+
+    private fun isGoogleNotConnectedError(throwable: Throwable?): Boolean {
+        val apiEx = throwable as? WebVaultApiException ?: return false
+        return apiEx.errorCode == "google_not_connected"
+    }
+
     private fun scheduleRetryLocked(delayMs: Long) {
-        if (delayMs == Long.MAX_VALUE || delayMs <= 0L || !store.isConnected()) return
+        if (delayMs == Long.MAX_VALUE || delayMs <= 0L || !store.isConnected() || store.isDriveReconnectRequired()) {
+            return
+        }
         retryJob?.cancel()
         retryJob = scope.launch {
             delay(delayMs)
-            if (store.isConnected() && isOnline()) {
+            if (store.isConnected() && !store.isDriveReconnectRequired() && isOnline()) {
                 runPendingSync(forceImmediate = false)
             }
         }
@@ -726,6 +843,9 @@ class WebVaultSyncCoordinator(
 
     private data class JobOutcome(
         val waitingServerUpdate: Boolean = false,
+        val pausedDriveReconnect: Boolean = false,
+        val cantRestoreError: Boolean = false,
+        val permanentErrorCode: String? = null,
         val error: Throwable? = null
     )
 
@@ -733,6 +853,7 @@ class WebVaultSyncCoordinator(
         initialJob: WebVaultSyncJobEntity,
         idToken: String,
         masterKey: ByteArray,
+        serverStatus: WebVaultStatusResponse,
         runtimeSecrets: MutableList<String>
     ): JobOutcome {
         val now = clock()
@@ -746,11 +867,34 @@ class WebVaultSyncCoordinator(
         return try {
             when (SyncOperation.valueOf(job.operation)) {
                 SyncOperation.UPLOAD -> executeUpload(job, idToken, masterKey, runtimeSecrets)
-                SyncOperation.DELETE -> executeDelete(job, idToken, masterKey)
+                SyncOperation.DELETE -> executeDelete(job, idToken, masterKey, serverStatus)
                 SyncOperation.RESTORE -> executeRestore(job, idToken, masterKey)
                 SyncOperation.PURGE -> executePurge(job, idToken, masterKey)
             }
         } catch (e: Exception) {
+            if (isGoogleNotConnectedError(e)) {
+                syncJobDao.upsertJob(
+                    initialJob.copy(
+                        status = SyncJobStatus.PENDING.name,
+                        lastError = null,
+                        updatedAt = initialJob.updatedAt
+                    )
+                )
+                return JobOutcome(pausedDriveReconnect = true)
+            }
+            val apiErr = e as? WebVaultApiException
+            if (apiErr != null && apiErr.isPermanentClientError) {
+                val code = apiErr.errorCode ?: "bad_id"
+                android.util.Log.w(LOG_TAG, "Permanent sync error: $code")
+                syncJobDao.upsertJob(
+                    job.copy(
+                        status = SyncJobStatus.PERMANENT_ERROR.name,
+                        lastError = code,
+                        updatedAt = clock()
+                    )
+                )
+                return JobOutcome(permanentErrorCode = code)
+            }
             val sanitized = WebVaultSecretSanitizer.sanitizeThrowable(e, runtimeSecrets, "Sync job failed")
             syncJobDao.upsertJob(
                 job.copy(
@@ -784,8 +928,8 @@ class WebVaultSyncCoordinator(
         runtimeSecrets.add(WebVaultBase64.encode(fileKey))
 
         return try {
-            val stats: EncryptedFileStats = openPlaintextInputStream(item.id).getOrElse { err ->
-                throw IOException("Failed opening local encrypted payload for upload", err)
+            val stats: EncryptedFileStats = openPlaintextInputStream(item.id).getOrElse {
+                throw IOException("Failed opening local encrypted payload for upload")
             }.use { plainStream ->
                 FileOutputStream(stagedFile).use { outStream ->
                     WebVaultFormat.encryptFileStream(plainStream, outStream, fileKey)
@@ -836,7 +980,8 @@ class WebVaultSyncCoordinator(
     private suspend fun executeDelete(
         initialJob: WebVaultSyncJobEntity,
         idToken: String,
-        masterKey: ByteArray
+        masterKey: ByteArray,
+        serverStatus: WebVaultStatusResponse
     ): JobOutcome {
         var job = initialJob
         val item = metadataService.getMetadata(job.itemId).getOrNull()
@@ -867,8 +1012,7 @@ class WebVaultSyncCoordinator(
             syncJobDao.upsertJob(job)
         }
 
-        val status = api.getStatus(idToken).getOrElse { throw it }
-        if (!status.trash) {
+        if (!serverStatus.trash) {
             // Server does not support trash yet: keep "deleted" in index.bin and leave Drive file untouched
             syncJobDao.upsertJob(
                 job.copy(
@@ -881,25 +1025,21 @@ class WebVaultSyncCoordinator(
         }
 
         return when (api.deleteFile(idToken, driveFileId).getOrElse { throw it }) {
-            RemoteTrashActionResult.Success -> {
+            RemoteTrashActionResult.Success,
+            RemoteTrashActionResult.NotFound404,
+            RemoteTrashActionResult.Gone404 -> {
+                if (item != null && !item.driveTrashed) {
+                    runCatching { metadataService.updateMetadata(item.id) { it.copy(driveTrashed = true) } }
+                }
                 syncJobDao.upsertJob(
                     job.copy(
-                        status = SyncJobStatus.COMPLETED.name,
+                        driveFileId = driveFileId,
+                        status = SyncJobStatus.DRIVE_TRASHED.name,
                         lastError = null,
                         updatedAt = clock()
                     )
                 )
                 JobOutcome()
-            }
-            RemoteTrashActionResult.NotFound404 -> {
-                syncJobDao.upsertJob(
-                    job.copy(
-                        status = SyncJobStatus.WAITING_SERVER_UPDATE.name,
-                        lastError = WAITING_SERVER_UPDATE_MESSAGE,
-                        updatedAt = clock()
-                    )
-                )
-                JobOutcome(waitingServerUpdate = true)
             }
         }
     }
@@ -913,6 +1053,11 @@ class WebVaultSyncCoordinator(
         val item = metadataService.getMetadata(job.itemId).getOrNull()
         val driveFileId = job.driveFileId?.takeIf { it.isNotBlank() }
             ?: item?.driveFileId?.takeIf { it.isNotBlank() }
+
+        if (item != null && item.driveTrashed) {
+            runCatching { metadataService.updateMetadata(item.id) { it.copy(driveTrashed = false) } }
+        }
+        clearTrackedMarkersForItem(job.itemId, driveFileId, excludeJobId = job.id)
 
         if (driveFileId == null) {
             syncJobDao.upsertJob(job.copy(status = SyncJobStatus.COMPLETED.name, updatedAt = clock()))
@@ -958,6 +1103,17 @@ class WebVaultSyncCoordinator(
                 )
                 JobOutcome(waitingServerUpdate = true)
             }
+            RemoteTrashActionResult.Gone404 -> {
+                android.util.Log.w(LOG_TAG, "Permanent sync error: gone")
+                syncJobDao.upsertJob(
+                    job.copy(
+                        status = SyncJobStatus.PERMANENT_ERROR.name,
+                        lastError = CANT_RESTORE_MESSAGE,
+                        updatedAt = clock()
+                    )
+                )
+                JobOutcome(cantRestoreError = true)
+            }
         }
     }
 
@@ -967,11 +1123,6 @@ class WebVaultSyncCoordinator(
         masterKey: ByteArray
     ): JobOutcome {
         var job = initialJob
-
-        // Guarantee local copy is removed without triggering recursive sync loops
-        runCatching { metadataService.deleteMetadata(job.itemId) }
-        runCatching { storageService.deletePayload(job.itemId) }
-
         val driveFileId = job.driveFileId?.takeIf { it.isNotBlank() }
         if (driveFileId == null) {
             syncJobDao.upsertJob(job.copy(status = SyncJobStatus.COMPLETED.name, updatedAt = clock()))
@@ -988,8 +1139,29 @@ class WebVaultSyncCoordinator(
             syncJobDao.upsertJob(job)
         }
 
-        return when (api.purgeFile(idToken, driveFileId).getOrElse { throw it }) {
-            RemoteTrashActionResult.Success -> {
+        val firstPurge = api.purgeFile(idToken, driveFileId)
+        val purgeResult = if (firstPurge.isSuccess) {
+            firstPurge.getOrThrow()
+        } else {
+            val firstErr = firstPurge.exceptionOrNull()!!
+            if (firstErr is WebVaultApiException && firstErr.httpStatus == 409 && firstErr.errorCode == "not_in_trash") {
+                // File was never moved to Drive trash (e.g., deleted before server trash support):
+                // trash it on Drive first, then retry /api/purge once.
+                api.deleteFile(idToken, driveFileId).getOrElse { throw it }
+                api.purgeFile(idToken, driveFileId).getOrElse { throw it }
+            } else {
+                throw firstErr
+            }
+        }
+
+        // Only remove local copy once remote purge does not fail
+        runCatching { metadataService.deleteMetadata(job.itemId) }
+        runCatching { storageService.deletePayload(job.itemId) }
+        clearTrackedMarkersForItem(job.itemId, driveFileId, excludeJobId = job.id)
+
+        return when (purgeResult) {
+            RemoteTrashActionResult.Success,
+            RemoteTrashActionResult.Gone404 -> {
                 syncJobDao.upsertJob(
                     job.copy(
                         status = SyncJobStatus.COMPLETED.name,
@@ -1009,6 +1181,138 @@ class WebVaultSyncCoordinator(
                 )
                 JobOutcome(waitingServerUpdate = true)
             }
+        }
+    }
+
+    private suspend fun clearTrackedMarkersForItem(
+        itemId: String,
+        driveFileId: String?,
+        excludeJobId: String? = null
+    ) {
+        val allJobs = syncJobDao.getAllJobsSync()
+        allJobs.forEach { candidate ->
+            if (candidate.id != excludeJobId &&
+                (candidate.status == SyncJobStatus.DRIVE_TRASHED.name || candidate.status == SyncJobStatus.PERMANENT_ERROR.name) &&
+                (candidate.itemId == itemId || (!driveFileId.isNullOrBlank() && candidate.driveFileId == driveFileId))
+            ) {
+                syncJobDao.deleteJobById(candidate.id)
+            }
+        }
+    }
+
+    private suspend fun enqueueDeferredDeletesIfNeeded(
+        idToken: String,
+        masterKey: ByteArray
+    ) {
+        val now = clock()
+        val allLocal = metadataService.getAllMetadata().getOrElse { emptyList() }
+        val allJobs = syncJobDao.getAllJobsSync()
+        val activeStatuses = setOf(
+            SyncJobStatus.PENDING.name,
+            SyncJobStatus.IN_PROGRESS.name,
+            SyncJobStatus.FAILED.name,
+            SyncJobStatus.WAITING_SERVER_UPDATE.name
+        )
+
+        val trackedDoneOrPermanentDriveIds = allJobs
+            .filter { it.status == SyncJobStatus.DRIVE_TRASHED.name || it.status == SyncJobStatus.PERMANENT_ERROR.name }
+            .mapNotNull { it.driveFileId }
+            .toSet()
+        val activeDeleteOrPurgeDriveIds = allJobs
+            .filter {
+                (it.operation == SyncOperation.DELETE.name || it.operation == SyncOperation.PURGE.name) &&
+                    it.status in activeStatuses
+            }
+            .mapNotNull { it.driveFileId }
+            .toSet()
+        val activeRestoreDriveIds = allJobs
+            .filter { it.operation == SyncOperation.RESTORE.name && it.status in activeStatuses }
+            .mapNotNull { it.driveFileId }
+            .toSet()
+        val activeRestoreItemIds = allJobs
+            .filter { it.operation == SyncOperation.RESTORE.name && it.status in activeStatuses }
+            .map { it.itemId }
+            .toSet()
+
+        val localByDriveId = allLocal
+            .filter { !it.driveFileId.isNullOrBlank() }
+            .associateBy { it.driveFileId!! }
+
+        val fetchRes = api.getIndex(idToken).getOrElse { err ->
+            if (isGoogleNotConnectedError(err)) throw err
+            return
+        }
+        val remoteIndex = when (fetchRes) {
+            is WebVaultIndexFetchResult.NotFound -> WebVaultIndex()
+            is WebVaultIndexFetchResult.Success ->
+                runCatching { WebVaultFormat.decodeIndex(fetchRes.bytes, masterKey) }.getOrNull() ?: return
+        }
+
+        val queuedDriveIds = mutableSetOf<String>()
+        val remoteDeletedDriveIds = mutableSetOf<String>()
+
+        // 1. Entries in index.bin still marked "deleted" that have not yet been trashed on Drive
+        for (entry in remoteIndex.files) {
+            if (entry.deletedAtIso() == null) continue
+            val driveId = entry.id
+            remoteDeletedDriveIds.add(driveId)
+            if (driveId in trackedDoneOrPermanentDriveIds ||
+                driveId in activeDeleteOrPurgeDriveIds ||
+                driveId in activeRestoreDriveIds ||
+                driveId in queuedDriveIds
+            ) {
+                continue
+            }
+            val localItem = localByDriveId[driveId]
+            if (localItem != null) {
+                if (localItem.status == VaultItemStatus.ACTIVE) continue
+                if (localItem.driveTrashed) continue
+                if (localItem.id in activeRestoreItemIds) continue
+            }
+            queuedDriveIds.add(driveId)
+            syncJobDao.upsertJob(
+                WebVaultSyncJobEntity(
+                    id = UUID.randomUUID().toString(),
+                    itemId = localItem?.id ?: "remote_$driveId",
+                    driveFileId = driveId,
+                    operation = SyncOperation.DELETE.name,
+                    status = SyncJobStatus.PENDING.name,
+                    indexUpdated = 1,
+                    attempts = 0,
+                    lastError = null,
+                    createdAt = now,
+                    updatedAt = now
+                )
+            )
+        }
+
+        // 2. Local TRASHED items with a driveFileId that were never trashed on Drive (e.g., deleted offline)
+        for (item in allLocal) {
+            if (item.isVersionSnapshot || item.status != VaultItemStatus.TRASHED || item.driveTrashed) continue
+            val driveId = item.driveFileId?.takeIf { it.isNotBlank() } ?: continue
+            if (driveId in trackedDoneOrPermanentDriveIds ||
+                driveId in activeDeleteOrPurgeDriveIds ||
+                driveId in activeRestoreDriveIds ||
+                driveId in queuedDriveIds ||
+                item.id in activeRestoreItemIds
+            ) {
+                continue
+            }
+            queuedDriveIds.add(driveId)
+            syncJobDao.upsertJob(
+                WebVaultSyncJobEntity(
+                    id = UUID.randomUUID().toString(),
+                    itemId = item.id,
+                    driveFileId = driveId,
+                    operation = SyncOperation.DELETE.name,
+                    status = SyncJobStatus.PENDING.name,
+                    indexUpdated = if (driveId in remoteDeletedDriveIds) 1 else 0,
+                    attempts = 0,
+                    lastError = null,
+                    createdAt = now,
+                    updatedAt = now
+                )
+            )
         }
     }
 
@@ -1048,7 +1352,10 @@ class WebVaultSyncCoordinator(
         }
 
         // 2. Remote index entries whose "deleted" timestamp is >= 30 days old (from any device)
-        val fetched = api.getIndex(idToken).getOrNull() as? WebVaultIndexFetchResult.Success ?: return
+        val fetched = api.getIndex(idToken).getOrElse { err ->
+            if (isGoogleNotConnectedError(err)) throw err
+            return
+        } as? WebVaultIndexFetchResult.Success ?: return
         val remoteIndex = runCatching { WebVaultFormat.decodeIndex(fetched.bytes, masterKey) }.getOrNull() ?: return
         val expiredRemoteIds = remoteIndex.files.mapNotNull { entry ->
             val deletedMs = entry.deletedAtIso()?.let { WebVaultFormat.parseIsoUtcEpochMs(it) } ?: return@mapNotNull null

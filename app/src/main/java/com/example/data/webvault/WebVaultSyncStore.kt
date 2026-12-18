@@ -131,6 +131,7 @@ class WebVaultSyncStore(
         private const val KEY_ENC_EMAIL = "enc_connected_email"
         private const val KEY_LAST_SYNC_MS = "last_sync_ms"
         private const val KEY_LAST_ERROR = "last_error"
+        private const val KEY_DRIVE_RECONNECT_REQUIRED = "drive_reconnect_required"
 
         private const val TRANSFORMATION = "AES/GCM/NoPadding"
         private const val IV_BYTES = 12
@@ -168,6 +169,7 @@ class WebVaultSyncStore(
                 remove(KEY_ENC_EMAIL)
             }
             remove(KEY_LAST_ERROR)
+            remove(KEY_DRIVE_RECONNECT_REQUIRED)
         }.apply()
     }
 
@@ -249,6 +251,18 @@ class WebVaultSyncStore(
         val sanitized = WebVaultSecretSanitizer.sanitizeNullable(error)
         prefs.edit().apply {
             if (sanitized.isNullOrBlank()) remove(KEY_LAST_ERROR) else putString(KEY_LAST_ERROR, sanitized)
+        }.apply()
+    }
+
+    @Synchronized
+    fun isDriveReconnectRequired(): Boolean {
+        return prefs.getBoolean(KEY_DRIVE_RECONNECT_REQUIRED, false)
+    }
+
+    @Synchronized
+    fun setDriveReconnectRequired(required: Boolean) {
+        prefs.edit().apply {
+            if (required) putBoolean(KEY_DRIVE_RECONNECT_REQUIRED, true) else remove(KEY_DRIVE_RECONNECT_REQUIRED)
         }.apply()
     }
 

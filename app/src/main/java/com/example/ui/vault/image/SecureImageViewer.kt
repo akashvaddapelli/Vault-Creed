@@ -3,6 +3,7 @@ package com.example.ui.vault.image
 import android.graphics.Bitmap
 import androidx.compose.animation.*
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -37,6 +38,8 @@ import com.example.data.storage.model.IntegrityVerificationState
 import com.example.security.EnforceSecureWindowFlag
 import com.example.security.SessionManager
 import com.example.security.refreshVaultSessionOnInteraction
+import com.example.ui.theme.SoftDivider
+import com.example.ui.theme.pressPop3D
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -140,7 +143,10 @@ fun SecureImageViewer(
                                 Spacer(modifier = Modifier.height(20.dp))
                                 Button(
                                     onClick = onClose,
-                                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                                    shape = RoundedCornerShape(14.dp),
+                                    elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp, pressedElevation = 0.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                                    modifier = Modifier.pressPop3D(shape = RoundedCornerShape(14.dp))
                                 ) {
                                     Text("Close Viewer")
                                 }
@@ -239,6 +245,7 @@ fun SecureImageViewer(
                     IconButton(
                         onClick = onClose,
                         modifier = Modifier
+                            .pressPop3D(shape = CircleShape)
                             .clip(CircleShape)
                             .background(Color.Black.copy(alpha = 0.5f))
                             .testTag("viewer_close_button")
@@ -264,6 +271,7 @@ fun SecureImageViewer(
                     IconButton(
                         onClick = { showInfoSheet = true },
                         modifier = Modifier
+                            .pressPop3D(shape = CircleShape)
                             .clip(CircleShape)
                             .background(Color.Black.copy(alpha = 0.5f))
                             .testTag("viewer_info_button")
@@ -296,6 +304,7 @@ fun SecureImageViewer(
                         IconButton(
                             onClick = onNavigatePrevious,
                             modifier = Modifier
+                                .pressPop3D(shape = CircleShape)
                                 .clip(CircleShape)
                                 .background(Color.Black.copy(alpha = 0.5f))
                         ) {
@@ -315,6 +324,7 @@ fun SecureImageViewer(
                         IconButton(
                             onClick = onNavigateNext,
                             modifier = Modifier
+                                .pressPop3D(shape = CircleShape)
                                 .clip(CircleShape)
                                 .background(Color.Black.copy(alpha = 0.5f))
                         ) {
@@ -336,7 +346,8 @@ fun SecureImageViewer(
 
         ModalBottomSheet(
             onDismissRequest = { showInfoSheet = false },
-            containerColor = MaterialTheme.colorScheme.surface,
+            containerColor = MaterialTheme.colorScheme.background,
+            tonalElevation = 0.dp,
             properties = ModalBottomSheetProperties(securePolicy = SecureFlagPolicy.SecureOn)
         ) {
             Column(
@@ -400,7 +411,9 @@ fun SecureImageViewer(
                             clipboardManager.setText(AnnotatedString(checksumString))
                             copyNotificationMessage = "SHA-256 Checksum copied to clipboard!"
                         },
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .pressPop3D(shape = RoundedCornerShape(12.dp)),
                         shape = RoundedCornerShape(12.dp)
                     ) {
                         Icon(imageVector = Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -422,7 +435,9 @@ fun SecureImageViewer(
                             clipboardManager.setText(AnnotatedString(fullMetadata))
                             copyNotificationMessage = "Asset metadata copied to clipboard!"
                         },
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .pressPop3D(shape = RoundedCornerShape(12.dp)),
                         shape = RoundedCornerShape(12.dp)
                     ) {
                         Icon(imageVector = Icons.Default.CopyAll, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -436,8 +451,11 @@ fun SecureImageViewer(
                 // Integrity Verification Action & Status
                 Button(
                     onClick = { onVerifyIntegrity(item.metadata.id) },
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .pressPop3D(shape = RoundedCornerShape(12.dp)),
                     shape = RoundedCornerShape(12.dp),
+                    elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp, pressedElevation = 0.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
                 ) {
                     Icon(imageVector = Icons.Default.Verified, contentDescription = null)
@@ -451,6 +469,7 @@ fun SecureImageViewer(
                     val state = integrityCheckState.second
                     Surface(
                         shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, SoftDivider),
                         color = when (state) {
                             null -> MaterialTheme.colorScheme.surfaceVariant
                             IntegrityVerificationState.VERIFIED -> MaterialTheme.colorScheme.primaryContainer
@@ -577,6 +596,7 @@ fun SecureImageViewer(
 
                 Surface(
                     shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, SoftDivider),
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
                     modifier = Modifier.fillMaxWidth()
                 ) {

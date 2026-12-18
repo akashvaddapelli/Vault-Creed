@@ -3,12 +3,14 @@ package com.example.ui.vault.note
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.ui.theme.pressPop3D
 
 @Composable
 fun NoteStatisticsDialog(
@@ -17,6 +19,8 @@ fun NoteStatisticsDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.background,
+        tonalElevation = 0.dp,
         title = { Text("Secure Notes Statistics") },
         text = {
             Column(
@@ -99,7 +103,10 @@ fun NoteStatisticsDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.pressPop3D(shape = RoundedCornerShape(12.dp))
+            ) {
                 Text("Close")
             }
         }
@@ -115,6 +122,8 @@ fun NoteDeleteConfirmationDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.background,
+        tonalElevation = 0.dp,
         title = { Text(if (isPermanent) "Delete Note Permanently" else "Move to Recently deleted") },
         text = {
             Text(
@@ -131,15 +140,21 @@ fun NoteDeleteConfirmationDialog(
                     onConfirm()
                     onDismiss()
                 },
+                shape = RoundedCornerShape(14.dp),
+                elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp, pressedElevation = 0.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = if (isPermanent) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
-                )
+                ),
+                modifier = Modifier.pressPop3D(shape = RoundedCornerShape(14.dp))
             ) {
                 Text(if (isPermanent) "Delete" else "Move")
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.pressPop3D(shape = RoundedCornerShape(12.dp))
+            ) {
                 Text("Cancel")
             }
         }
